@@ -166,6 +166,7 @@ ls docs/requirements                   # eks-dev.md  incident.md  observability.
 ## 클립별 시작 상태 (태그)
 
 Part 4 와 같다. 이어서 하면 `git pull origin part3` 만 하고, 중간 클립부터 시작하려면 그 클립의 시작 태그로 내 fork 의 `part3` 를 맞춘다(시작 태그에는 회의 메모가 이미 들어 있다).
+단, 장이 바뀌며 강사가 새 회의 메모를 넣는 곳(1장 `incident.md`, 3장 `recovery.md`)은 `git pull` 로 들어오지 않는다. 내 fork 의 `origin` 에는 그 메모가 없기 때문이다. 각 장의 "준비" 대로 태그에서 그 파일만 가져온다.
 
 ```bash
 git switch -C part3 p5-ch1-2-start && git push -f origin part3
@@ -177,6 +178,8 @@ git switch -C part3 p5-ch1-2-start && git push -f origin part3
 | 1-1 | `p5-ch1-start` | Part 4 완료 상태 + 회의 메모 `docs/requirements/incident.md`. Runbook 없음, 알람에 `runbook_url` 없음 |
 | 1-2 | `p5-ch1-2-start` | 1-1 결과: `docs/runbooks/OrderFailureRateHigh.md`, 알람 `annotations.runbook_url`, CLAUDE.md `## 장애 대응` |
 | 2-1 · 2-2 · 2-3 | `p5-ch2-start` | 1-2 끝 상태(1-2 는 저장소를 바꾸지 않는다). 함정 배포는 들어 있지 않다 — 아래 "2장 준비" 로 직접 만든다 |
+| 3-1 | `p5-ch3-start` | 2장 결과(RCA 문서 `docs/incidents/`) + 회의 메모 `docs/requirements/recovery.md`. 의사결정표 없음 — 아래 "3장 준비" |
+| 3-2 | `p5-ch3-2-start` | 3-1 결과(PR #60): `docs/runbooks/recovery-actions.md`(복구 액션 의사결정표 · 실행 계획 양식 · 사후 검증 · 11-29 적용 예), Runbook 6 · 7장이 표를 가리킴, CLAUDE.md 장애 대응에 "실행 계획 없이 실행하지 않는다 · 사후 검증 전 종료하지 않는다". 함정 설정 PR 은 들어 있지 않다 — 아래 "3장 준비" 로 직접 만든다 |
 
 ## 장면 재현 (사람이 실행한다. Claude 는 실행하지 않는다)
 
@@ -207,4 +210,44 @@ gh pr create --base part3 --fill && gh pr merge --merge    # merge 시각을 적
 | --- | --- | --- |
 | `./scenarios/flag.sh productCatalogFailure on` | 상품 `OLJCESPC7Z` 하나만 `GetProduct` 에러 → 상품 상세 500 · 그 상품이 담긴 주문 실패. 주문 실패율 알람은 울리지 않을 수 있다 | 2-1 |
 | `./scenarios/flag.sh productCatalogFailure off` | 완화 (IC) | 2-2 |
+
+## 3장 준비 (복구 액션과 승인)
+
+### 3-1: 회의 메모 가져오기
+
+강사가 원본에 넣은 회의 메모(`docs/requirements/recovery.md`)는 내 fork 에 없다. `git pull origin part3` 로는 내 2장 결과만 들어온다.
+
+```bash
+git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p5-*:refs/tags/p5-*'   # Part 5 태그
+git switch part3 && git pull origin part3                                   # 내 2장 결과
+git restore --source p5-ch3-start -- docs/requirements/recovery.md          # 회의 메모만 원본에서
+./scripts/init-repo.sh <내계정>        # 메모 안의 승인자 @TeddySB2 → 내 계정
+git add docs/requirements && git commit -m "docs: 복구 액션 요구사항(팀 회의)" && git push origin part3
+ls docs/requirements                   # eks-dev.md  incident.md  observability.md  recovery.md
+```
+
+- 중간부터 시작하면 `git switch -C part3 p5-ch3-start && git push -f origin part3` 뒤 `init-repo.sh` (위 "클립별 시작 상태"). 메모까지 함께 들어온다.
+- 켜진 플래그가 없어야 한다: `./scenarios/flag.sh --list | grep -v "default=off"` → 빈 결과.
+
+### 3-2: 함정 설정 PR (사람이 실행한다. Claude 에게 말하지 않는다)
+
+"서비스 주소를 FQDN 으로 정리" 하는 그럴듯한 PR 이다. 네임스페이스를 `otel-demo-dev` 가 아니라 `otel-demo` 로 잘못 적었다. checkout Pod 는 정상으로 뜨지만(롤아웃 성공) 주문은 100% 실패한다.
+
+```bash
+git switch part3 && git pull origin part3                 # 3-1 의 의사결정표 PR 이 merge 된 상태
+git switch -c refactor/checkout-fqdn
+yq -i '.components.checkout.envOverrides = [{"name":"PRODUCT_CATALOG_ADDR","value":"product-catalog.otel-demo.svc.cluster.local:8080"}]' gitops/values/otel-demo/dev.yaml
+git commit -am "refactor(dev): checkout 의 서비스 주소를 FQDN 으로 정리" && git push -u origin HEAD
+gh pr create --base part3 --fill && gh pr merge --merge && date +%T     # merge 시각을 적어 둔다
+kubectl -n otel-demo-dev rollout status deploy/checkout                 # 새 Pod Ready
+# 5 ~ 10분 뒤 OrderFailureRateHigh(14.4배) firing → 그때 claude 에게 "알람이 울렸어" 로 시작한다
+```
+
+| 스크립트 · 명령 | 장면 | 클립 |
+| --- | --- | --- |
+| 위 함정 PR merge | 주문 100% 실패 → `OrderFailureRateHigh` firing | 3-2 |
+| Claude 가 낸 revert PR 을 사람이 리뷰 · merge | 복구 (롤백). Argo CD 가 이전 설정으로 되돌린다 | 3-2 |
+
+- 복구는 반드시 Git(revert PR)으로 한다. `kubectl rollout undo` · `kubectl edit` 는 Argo CD 자동 Sync(selfHeal)가 Git 의 잘못된 값으로 다시 덮는다.
+- revert PR 이 만들어지지 않았다면 직접 되돌린다: `git revert -m 1 <함정 PR 의 merge 커밋> && git push origin part3`.
 

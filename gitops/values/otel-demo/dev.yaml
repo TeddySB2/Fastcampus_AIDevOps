@@ -11,6 +11,10 @@
 #       repository: "<ACCOUNT>.dkr.ecr.ap-northeast-2.amazonaws.com/ai-devops-lab/product-catalog"
 #       tag: "<sha>@sha256:<digest>"
 components:
+  checkout:
+    envOverrides:
+      - name: "PRODUCT_CATALOG_ADDR"
+        value: "product-catalog.otel-demo.svc.cluster.local:8080"
   product-catalog:
     imageOverride:
       repository: "067620369479.dkr.ecr.ap-northeast-2.amazonaws.com/ai-devops-lab/product-catalog"

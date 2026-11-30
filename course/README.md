@@ -179,7 +179,7 @@ git switch -C part3 p5-ch1-2-start && git push -f origin part3
 | 1-2 | `p5-ch1-2-start` | 1-1 결과: `docs/runbooks/OrderFailureRateHigh.md`, 알람 `annotations.runbook_url`, CLAUDE.md `## 장애 대응` |
 | 2-1 · 2-2 · 2-3 | `p5-ch2-start` | 1-2 끝 상태(1-2 는 저장소를 바꾸지 않는다). 함정 배포는 들어 있지 않다 — 아래 "2장 준비" 로 직접 만든다 |
 | 3-1 | `p5-ch3-start` | 2장 결과(RCA 문서 `docs/incidents/`) + 회의 메모 `docs/requirements/recovery.md`. 의사결정표 없음 — 아래 "3장 준비" |
-| 3-2 | `p5-ch3-2-start` | 3-1 결과: `docs/runbooks/recovery-actions.md`(복구 액션 의사결정표), Runbook 복구 후보 · CLAUDE.md 장애 대응 갱신. 함정 설정 PR 은 들어 있지 않다 — 아래 "3장 준비" 로 직접 만든다 (3-1 촬영 뒤 태그를 만든다) |
+| 3-2 | `p5-ch3-2-start` | 3-1 결과(PR #60): `docs/runbooks/recovery-actions.md`(복구 액션 의사결정표 · 실행 계획 양식 · 사후 검증 · 11-29 적용 예), Runbook 6 · 7장이 표를 가리킴, CLAUDE.md 장애 대응에 "실행 계획 없이 실행하지 않는다 · 사후 검증 전 종료하지 않는다". 함정 설정 PR 은 들어 있지 않다 — 아래 "3장 준비" 로 직접 만든다 |
 
 ## 장면 재현 (사람이 실행한다. Claude 는 실행하지 않는다)
 

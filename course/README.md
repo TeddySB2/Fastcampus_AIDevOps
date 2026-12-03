@@ -180,6 +180,8 @@ git switch -C part3 p5-ch1-2-start && git push -f origin part3
 | 2-1 · 2-2 · 2-3 | `p5-ch2-start` | 1-2 끝 상태(1-2 는 저장소를 바꾸지 않는다). 함정 배포는 들어 있지 않다 — 아래 "2장 준비" 로 직접 만든다 |
 | 3-1 | `p5-ch3-start` | 2장 결과(RCA 문서 `docs/incidents/`) + 회의 메모 `docs/requirements/recovery.md`. 의사결정표 없음 — 아래 "3장 준비" |
 | 3-2 | `p5-ch3-2-start` | 3-1 결과(PR #60): `docs/runbooks/recovery-actions.md`(복구 액션 의사결정표 · 실행 계획 양식 · 사후 검증 · 11-29 적용 예), Runbook 6 · 7장이 표를 가리킴, CLAUDE.md 장애 대응에 "실행 계획 없이 실행하지 않는다 · 사후 검증 전 종료하지 않는다". 함정 설정 PR 은 들어 있지 않다 — 아래 "3장 준비" 로 직접 만든다 |
+| 4-1 | `p5-ch4-start` | 3장 결과(PR #63 까지, 함정 PR 은 revert 됨) + 회의 메모 `docs/requirements/lifecycle.md`(전파 · 타임라인 · 포스트모템). 장애 기록 · 공지는 없음 — 아래 "4장 준비" |
+| 4-2 | (태그 없음) | 4-1 에서 만든 장애 기록(`docs/incidents/<날짜>-payment-failure.md`, 커밋 전)이 필요하다. 트레이스 보존이 24시간이라 4-1 과 **같은 날** 이어서 한다 |
 
 ## 장면 재현 (사람이 실행한다. Claude 는 실행하지 않는다)
 
@@ -251,3 +253,34 @@ kubectl -n otel-demo-dev rollout status deploy/checkout                 # 새 Po
 - 복구는 반드시 Git(revert PR)으로 한다. `kubectl rollout undo` · `kubectl edit` 는 Argo CD 자동 Sync(selfHeal)가 Git 의 잘못된 값으로 다시 덮는다.
 - revert PR 이 만들어지지 않았다면 직접 되돌린다: `git revert -m 1 <함정 PR 의 merge 커밋> && git push origin part3`.
 
+## 4장 준비 (Incident Lifecycle — 전파 · 타임라인 · 포스트모템)
+
+### 4-1: 회의 메모 가져오기 · Slack 연결 · 장애 주입
+
+```bash
+git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p5-*:refs/tags/p5-*'
+git switch part3 && git pull origin part3
+git restore --source p5-ch4-start -- docs/requirements/lifecycle.md      # 회의 메모만 원본에서
+./scripts/init-repo.sh <내계정>
+git add docs/requirements && git commit -m "docs: 장애 전파 · 타임라인 · 포스트모템 회의 메모" && git push origin part3
+```
+
+- Slack: Part 5 1장(`.mcp.json` 의 `slack`)처럼 `/mcp` 에서 로그인돼 있어야 한다. 공지는 `#ops-daily` 에만, 보낼 때마다 승인 화면의 `channel_id` 를 확인한다.
+- `gh auth status` 로 이 저장소에 쓰기 권한이 있는 계정인지 확인한다(4-2 에서 PR 을 연다). 읽기 전용 토큰이면 PR 은 브라우저에서 직접 연다.
+- 켜진 플래그가 없어야 한다: `./scenarios/flag.sh --list | grep -v "default=off"` → 빈 결과.
+
+장애 주입 (사람이 실행한다. 무엇을 켰는지는 Claude 에게 바로 말하지 않는다. IC 로서 선언할 때 시각과 함께 알려 준다)
+
+| 명령 | 장면 | 클립 |
+| --- | --- | --- |
+| `./scenarios/flag.sh paymentFailure 50% && date +%T` | 주문 약 절반 실패 → 약 20분 뒤 `OrderFailureRateHigh`(14.4배) firing. 시각을 적어 둔다(켜는 쪽의 기록) | 4-1 |
+| `./scenarios/flag.sh paymentFailure off && date +%T` | 복구(기능 끄기, IC). 셸 시각을 Claude 에게 알려 타임라인에 남긴다 | 4-1 |
+| `./tests/smoke.sh && ./tests/signals.sh` | 사후 검증(사람) | 4-1 |
+
+- 장애 기록은 `docs/incidents/<날짜>-payment-failure.md` 에 쌓인다. 4-2 에서 포스트모템과 함께 PR 로 올리므로 4-1 에서는 커밋하지 않는다.
+
+### 4-2: 포스트모템 초안
+
+- 4-1 의 장애 기록이 작업 트리에 있어야 한다(`git status --short` → `?? docs/incidents/…`).
+- 트레이스는 24시간, 메트릭은 2일만 남는다. 4-1 과 같은 날 이어서 한다.
+- 포스트모템 PR 을 merge 하면 확정이다. 후속 조치의 담당 · 기한은 사람이 정한다.

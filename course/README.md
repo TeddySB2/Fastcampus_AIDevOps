@@ -181,7 +181,7 @@ git switch -C part3 p5-ch1-2-start && git push -f origin part3
 | 3-1 | `p5-ch3-start` | 2장 결과(RCA 문서 `docs/incidents/`) + 회의 메모 `docs/requirements/recovery.md`. 의사결정표 없음 — 아래 "3장 준비" |
 | 3-2 | `p5-ch3-2-start` | 3-1 결과(PR #60): `docs/runbooks/recovery-actions.md`(복구 액션 의사결정표 · 실행 계획 양식 · 사후 검증 · 11-29 적용 예), Runbook 6 · 7장이 표를 가리킴, CLAUDE.md 장애 대응에 "실행 계획 없이 실행하지 않는다 · 사후 검증 전 종료하지 않는다". 함정 설정 PR 은 들어 있지 않다 — 아래 "3장 준비" 로 직접 만든다 |
 | 4-1 | `p5-ch4-start` | 3장 결과(PR #63 까지, 함정 PR 은 revert 됨) + 회의 메모 `docs/requirements/lifecycle.md`(전파 · 타임라인 · 포스트모템). 장애 기록 · 공지는 없음 — 아래 "4장 준비" |
-| 4-2 | (태그 없음) | 4-1 에서 만든 장애 기록(`docs/incidents/<날짜>-payment-failure.md`, 커밋 전)이 필요하다. 트레이스 보존이 24시간이라 4-1 과 **같은 날** 이어서 한다 |
+| 4-2 | (태그 없음) | 4-1 에서 만든 장애 기록(`docs/incidents/<날짜>-order-failure.md`, 커밋 전)이 필요하다. 트레이스 보존이 24시간이라 4-1 과 **같은 날** 이어서 한다 |
 
 ## 장면 재현 (사람이 실행한다. Claude 는 실행하지 않는다)
 
@@ -273,14 +273,15 @@ git add docs/requirements && git commit -m "docs: 장애 전파 · 타임라인 
 
 | 명령 | 장면 | 클립 |
 | --- | --- | --- |
-| `./scenarios/flag.sh paymentFailure 50% && date +%T` | 주문 약 절반 실패 → 약 20분 뒤 `OrderFailureRateHigh`(14.4배) firing. 시각을 적어 둔다(켜는 쪽의 기록) | 4-1 |
-| `./scenarios/flag.sh paymentFailure off && date +%T` | 복구(기능 끄기, IC). 셸 시각을 Claude 에게 알려 타임라인에 남긴다 | 4-1 |
+| `./scenarios/flag.sh paymentUnreachable on && date +%T` | checkout 이 payment 를 못 찾아 주문 100% 실패 → 약 12분 뒤 `OrderFailureRateHigh`(14.4배) firing. 시각을 적어 둔다(켜는 쪽의 기록) | 4-1 |
+| `./scenarios/flag.sh paymentUnreachable off && date +%T` | 복구(기능 끄기, IC). 셸 시각을 Claude 에게 알려 타임라인에 남긴다 | 4-1 |
 | `./tests/smoke.sh && ./tests/signals.sh` | 사후 검증(사람) | 4-1 |
 
-- 장애 기록은 `docs/incidents/<날짜>-payment-failure.md` 에 쌓인다. 4-2 에서 포스트모템과 함께 PR 로 올리므로 4-1 에서는 커밋하지 않는다.
+- 장애 기록은 `docs/incidents/<날짜>-order-failure.md` 에 쌓인다(강사 촬영본: `docs/incidents/2026-12-03-order-failure.md`, PR #66). 4-2 에서 포스트모템과 함께 PR 로 올리므로 4-1 에서는 커밋하지 않는다.
 
 ### 4-2: 포스트모템 초안
 
 - 4-1 의 장애 기록이 작업 트리에 있어야 한다(`git status --short` → `?? docs/incidents/…`).
+- 포스트모템은 **새 Claude 세션**에서 요청한다. 대화가 아니라 기록 파일만 보고 쓰게 하기 위해서다. 읽기 전용 `GITHUB_TOKEN` 이 셸에 있으면 PR 생성이 거부되니 `unset GITHUB_TOKEN` 뒤 띄운다.
 - 트레이스는 24시간, 메트릭은 2일만 남는다. 4-1 과 같은 날 이어서 한다.
 - 포스트모템 PR 을 merge 하면 확정이다. 후속 조치의 담당 · 기한은 사람이 정한다.

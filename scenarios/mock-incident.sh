@@ -4,6 +4,7 @@
 #   ./scenarios/mock-incident.sh            # 무작위로 고르고 켠다. 켠 시각만 출력한다
 #   ./scenarios/mock-incident.sh --reveal   # 대응이 끝난 뒤: 무엇을 언제 켰는지 보여 준다
 #   ./scenarios/mock-incident.sh --off      # 평가가 끝난 뒤: 켠 것을 모두 끄고 답 파일을 치운다
+# 알람(OrderFailureRateHigh 14.4배)은 켠 뒤 약 10 ~ 20분에 울린다. 45분 안에 대응할 시간이 남도록 실패율 50% 이상만 고른다.
 # 고르는 것: 주문 경로 장애 1개(반드시) + 주문과 상관없는 장애 1개(반반 확률, "같은 시각 다른 문제" 연습)
 # 후보는 flagd 에 실제로 있는 플래그 · variant 만 쓴다(./flag.sh --list).
 set -euo pipefail
@@ -36,7 +37,7 @@ def ok(name, prefer):
     vs = [v for v in fl.get(name, []) if v not in ("off", "")]
     vs = [v for v in vs if v in prefer] or ([] if prefer else vs)
     return [(name, v) for v in vs]
-main = ok("paymentFailure", ["25%", "50%", "75%"]) + ok("paymentUnreachable", ["on"])
+main = ok("paymentFailure", ["50%", "75%"]) + ok("paymentUnreachable", ["on"])
 noise = ok("adFailure", ["on"]) + ok("recommendationCacheFailure", ["on"]) + ok("imageSlowLoad", ["5sec", "10sec"])
 if not main: sys.exit("주문 경로 후보 플래그가 없다")
 out = [random.choice(main)]

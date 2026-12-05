@@ -183,6 +183,8 @@ git switch -C part3 p5-ch1-2-start && git push -f origin part3
 | 4-1 | `p5-ch4-start` | 3장 결과(PR #63 까지, 함정 PR 은 revert 됨) + 회의 메모 `docs/requirements/lifecycle.md`(전파 · 타임라인 · 포스트모템). 장애 기록 · 공지는 없음 — 아래 "4장 준비" |
 | 4-2 | (태그 없음) | 4-1 에서 만든 장애 기록(`docs/incidents/<날짜>-order-failure.md`, 커밋 전)이 필요하다. 트레이스 보존이 24시간이라 4-1 과 **같은 날** 이어서 한다 |
 | 5-1 | `p5-ch5-start` | 4장 결과(장애 기록 · 포스트모템 PR #66) + 회의 메모 `docs/requirements/case-study.md` · `mock-incident.md`. 사례 기록(`docs/cases/`)은 없음 — 아래 "5장 준비" |
+| 6-1 | `p5-ch6-start` | 5장 결과(사례 기록 PR #71). 평가 기준표 없음 |
+| 6-2 · 6-3 | `p5-ch6-2-start` | 6-1 결과(PR #72): 평가 기준표 `docs/exercises/mock-incident-rubric.md`, lifecycle 메모의 출처 네 가지(시스템 · 조회 · 진술 · Claude) + 장애 주입 스크립트 `scenarios/mock-incident.sh`(PR #70). 6-2 와 6-3 은 **같은 날** 이어서 한다(트레이스 보존 24시간) — 아래 "6장 준비"
 
 ## 장면 재현 (사람이 실행한다. Claude 는 실행하지 않는다)
 
@@ -298,3 +300,23 @@ git add docs/requirements && git commit -m "docs: 사례 재구성 · 모의 장
 
 - 장애 주입은 없다. 비교 대상으로 내 4장 장애 기록(`docs/incidents/<날짜>-order-failure.md`)이 있어야 한다. 없으면 강사 촬영본을 가져온다: `git show p5-ch5-start:docs/incidents/2026-12-03-order-failure.md > docs/incidents/2026-12-03-order-failure.md`
 - Claude 가 공개 보고서(https://aws.amazon.com/message/101925)를 읽을 때 WebFetch 승인 화면이 뜰 수 있다. 회사 프록시 등으로 막히면 브라우저에서 원문을 저장해 파일 경로로 준다.
+
+## 6장 준비 (모의 장애 — 원인을 모르는 채로)
+
+켜진 플래그가 없고 지금 정상이어야 한다. 시작부터 깨져 있으면 무엇 때문에 깨졌는지 가릴 수 없다.
+
+```bash
+./scenarios/flag.sh --list | grep -v "default=off"     # 빈 결과여야 한다
+./tests/smoke.sh && ./tests/signals.sh
+```
+
+| 명령 | 장면 | 클립 |
+| --- | --- | --- |
+| `./scenarios/mock-incident.sh` | 장애 주입. 주문 경로 플래그 1개 + (반반 확률) 주문과 상관없는 플래그 1개를 임의로 켠다. 화면에는 켠 시각만, 무엇을 켰는지는 `~/.ai-devops-mock/answer` 에만. 약 10 ~ 20분 뒤 `OrderFailureRateHigh`(14.4배) firing | 6-2 |
+| `date +%T` | 알람을 본 시각. 장애 기록 첫 줄(진술)로 Claude 에게 알린다 | 6-2 |
+| `./scenarios/flag.sh --list \| grep -v "default=off"` | Claude 가 플래그 확인을 요청하면 IC 가 직접 본다 | 6-2 |
+| `./scenarios/flag.sh <플래그> off && date +%T` | 복구(기능 끄기, IC). 실행 계획 승인 뒤 | 6-2 |
+| `./scenarios/mock-incident.sh --reveal` | 답 공개. 장애 기록에 출제자 진술로 넣는다 | 6-3 |
+| `./scenarios/mock-incident.sh --off` | 평가가 끝난 뒤 켠 것을 모두 끄고 답 파일을 치운다 | 6-3 |
+
+팀으로 할 때는 출제자를 한 명 정하고, 스크립트 대신 출제자가 `scenarios/flag.sh` 로 비공개로 켠다. 무엇을 켰는지는 저장소 · Slack 에 적지 않는다.

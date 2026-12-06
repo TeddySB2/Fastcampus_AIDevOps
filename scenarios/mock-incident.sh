@@ -46,10 +46,12 @@ random.shuffle(out)
 print("\n".join(f"{n} {v}" for n, v in out))')
 
 { echo "# 모의 장애 출제 $(date '+%F') — 대응이 끝날 때까지 열지 않는다"; } > "$ANS"
+echo "출제 중… (1 ~ 2분 걸린다. 무엇을 켜는지는 보이지 않는다)"
+n=$(grep -c . <<< "$picks"); i=0
 while read -r flag variant; do
   ./flag.sh "$flag" "$variant" >/dev/null
   echo "$(date +%T) $flag $variant" >> "$ANS"
-  sleep $((RANDOM % 40 + 20))
+  i=$((i + 1)); [[ $i -lt $n ]] && sleep $((RANDOM % 40 + 20))
 done <<< "$picks"
 chmod 600 "$ANS"
 echo "출제 완료 $(date +%T). 켠 시각은 답 파일에 있다. 무엇을 켰는지는 대응이 끝난 뒤 --reveal"

@@ -334,3 +334,33 @@ git add scenarios && git commit -m "scenarios: 모의 장애 출제 스크립트
 - 6-3 에서 PR 을 만들 때 `must be a collaborator` 가 나오면 읽기 전용 `GITHUB_TOKEN` 이 셸에 있는 것이다. `unset GITHUB_TOKEN` 뒤 Claude 를 다시 띄우거나 브라우저에서 PR 을 연다.
 
 팀으로 할 때는 출제자를 한 명 정하고, 스크립트 대신 출제자가 `scenarios/flag.sh` 로 비공개로 켠다. 무엇을 켰는지는 저장소 · Slack 에 적지 않는다.
+
+---
+
+# Part 6 — 운영 업무가 스스로 돌아가게
+
+Part 5 를 끝낸 저장소(`part3`)에서 그대로 이어 간다.
+
+## 미리 해 둘 것 (Part 6 시작 전에, 사람이)
+
+| 무엇 | 왜 · 언제 | 클립 |
+| --- | --- | --- |
+| AWS Billing → **Cost Explorer 활성화**, 비용 할당 태그(`Project` · `Environment` · `expires`) **활성화** | 데이터가 쌓이는 데 최대 24시간. 태그는 활성화한 뒤의 비용에만 붙는다. **지금 켠다** | 4장 · 5장 |
+| Jira Cloud 무료 사이트 + 프로젝트 하나(키 `OPS`) | Slack · Jira 연동 실습 | 2장 |
+| 1장의 아침 점검 Headless 를 매일 돌려 둔다 | 3장 주간 리포트가 그 일일 결과를 모은다(메트릭 보존이 2일이라 7일치를 Prometheus 로 다시 볼 수 없다) | 3장 |
+
+## 1장 준비 (반복 운영 업무 자동화)
+
+강사가 원본에 넣은 회의 메모(`docs/requirements/automation.md`)는 내 fork 에 없다.
+
+```bash
+git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p6-*:refs/tags/p6-*'
+git switch part3 && git pull origin part3
+git restore --source p6-ch1-start -- docs/requirements/automation.md
+git add docs/requirements && git commit -m "docs: 반복 운영 업무 자동화 회의 메모" && git push origin part3
+claude --version        # Headless(claude -p) 옵션 --permission-mode dontAsk · --max-turns · --max-budget-usd 를 쓴다
+```
+
+| 클립 | 태그 | 상태 |
+| --- | --- | --- |
+| 1-1 | `p6-ch1-start` | Part 5 완료 상태 + 회의 메모 `docs/requirements/automation.md`. 자동화 후보 목록 · Headless 실행 틀 없음 |

@@ -303,6 +303,17 @@ git add docs/requirements && git commit -m "docs: 사례 재구성 · 모의 장
 
 ## 6장 준비 (모의 장애 — 원인을 모르는 채로)
 
+6-1 은 장애 주입이 없다(평가 기준표만). 6-2 · 6-3 은 **같은 날** 이어서 한다.
+
+장애 주입 스크립트(`scenarios/mock-incident.sh`)는 강사가 원본에 넣은 파일이라 내 fork 에 없다. 태그에서 가져온다.
+
+```bash
+git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p5-*:refs/tags/p5-*'
+git switch part3 && git pull origin part3
+git restore --source p5-ch6-2-start -- scenarios/mock-incident.sh
+git add scenarios && git commit -m "scenarios: 모의 장애 출제 스크립트" && git push origin part3
+```
+
 켜진 플래그가 없고 지금 정상이어야 한다. 시작부터 깨져 있으면 무엇 때문에 깨졌는지 가릴 수 없다.
 
 ```bash
@@ -318,5 +329,8 @@ git add docs/requirements && git commit -m "docs: 사례 재구성 · 모의 장
 | `./scenarios/flag.sh <플래그> off && date +%T` | 복구(기능 끄기, IC). 실행 계획 승인 뒤 | 6-2 |
 | `./scenarios/mock-incident.sh --reveal` | 답 공개. 장애 기록에 출제자 진술로 넣는다 | 6-3 |
 | `./scenarios/mock-incident.sh --off` | 평가가 끝난 뒤 켠 것을 모두 끄고 답 파일을 치운다 | 6-3 |
+
+- 6-2 를 처음부터 다시 하려면 무엇을 켰는지 보지 않고 끈다: `./scenarios/mock-incident.sh --off >/dev/null`. 14.4배 단계는 1시간 창이라 바로 다시 넣으면 알람이 몇 분 만에 울린다. 약 1시간 기다린 뒤 다시 출제한다.
+- 6-3 에서 PR 을 만들 때 `must be a collaborator` 가 나오면 읽기 전용 `GITHUB_TOKEN` 이 셸에 있는 것이다. `unset GITHUB_TOKEN` 뒤 Claude 를 다시 띄우거나 브라우저에서 PR 을 연다.
 
 팀으로 할 때는 출제자를 한 명 정하고, 스크립트 대신 출제자가 `scenarios/flag.sh` 로 비공개로 켠다. 무엇을 켰는지는 저장소 · Slack 에 적지 않는다.

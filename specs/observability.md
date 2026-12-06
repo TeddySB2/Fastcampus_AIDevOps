@@ -58,6 +58,7 @@
 - (5-1 추가) Claude 의 Slack 연결(Slack MCP, `.mcp.json` 의 `slack`). 쓰기는 `#ops-daily` 한 곳만, 보내기 · 읽기는 호출마다 사람 승인, 검색 · 채널 생성 · 캔버스 · 파일 업로드는 금지(4장) — `.mcp.json`, `.claude/settings.json`, `CLAUDE.md`
 - (5-3 추가) 아침 점검(`/daily-health`)의 판정과 에스컬레이션. 판정은 정상 · 확인 필요 · 즉시 대응 세 단계이고 **지금 벌어지고 있는 것만** 올린다(지나간 것은 정상으로 기록만). 즉시 대응은 주문뿐이다: 24시간 실패율 · p95 가 9장 목표를 넘거나 `OrderFailureRateHigh` 가 firing. 확인 필요: 지금 CrashLoop 인 컨테이너, 지금 최대 replicas 에 붙은 HPA 등. 즉시 대응은 `#ops-daily` 에 @TeddySB2 를 멘션해 보내고, 확인 필요는 GitHub Issue 로 남긴다(같은 제목이 열려 있으면 만들지 않는다). 기준표 · 제목 형식은 Skill 에 둔다 — `.claude/skills/daily-health/SKILL.md`, `.claude/settings.json`
 - (2-3 추가) 알람 단위 테스트: 가짜 메트릭으로 울리는 경우 · 울리지 않는 경우 · 알려진 한계를 시나리오로 고정한다(`promtool test rules`, 클러스터 불필요) — `tests/alerts`
+- (6-2 추가) 아침 점검의 정기 실행(Headless). 당번의 맥에서 launchd 가 매일 07:00 에 `scripts/headless/run.sh daily-health --run` 을 돌린다. Claude 는 `/daily-health` 의 조회 · 판정 · 보고(0 ~ 9 · 11 단계)만 하고, Slack · Issue 는 문안만 결과 파일에 남겨 사람이 보낸다. 가드레일(dry-run 기본 · 권한 최소 · 멱등 · 잠금 · 한도 · 재시도 · 감사 로그 · 멈추고 알린다)은 `docs/requirements/automation.md` 를 따른다. 한도는 600초 · 40턴 · $2, 출력은 `.headless/`(Git 에 올리지 않는다) — `scripts/headless`
 
 제외 (별도 요구사항 필요)
 - 위 주문 실패 알람(burn-rate 3단계) 외의 알람 룰 · 기록(recording) 규칙 · 알람 등급 · 수신처 (알람 정책 회의 뒤 별도 작업). Alertmanager 는 설치만 하고 라우팅은 비워 둔다
@@ -95,6 +96,8 @@
 - GitHub Issue (5-3): Claude 는 아침 점검의 `확인 필요` 항목에 한해 이 저장소에 Issue 를 만든다(`gh issue create`, `.claude/settings.json` 의 `ask` 로 매번 승인). 만들기 전에 열린 Issue 를 조회해 같은 제목이 있으면 만들지 않는다. Issue 닫기 · 수정 · 댓글 · 라벨 · 담당자 지정은 하지 않는다. "Claude 는 읽기 전용으로 조회 · 분석 · PR 작성까지만" (이 장 첫 항목)에 더해지는 쓰기 경로다. 클러스터 · AWS 는 여전히 바꾸지 않는다. 승인자: @TeddySB2
 - 아침 점검의 `즉시 대응` · `확인 필요` 는 점검 보고의 판정이며 알람 등급(6장 미정)이 아니다. PrometheusRule 에 `severity` 를 붙이거나 Alertmanager 수신처를 두지 않는다(3장 제외 그대로). 요청자가 정한 것은 주문 · 재시작 · HPA 의 기준과 두 에스컬레이션 경로다. 그 밖의 항목(NotReady · Pending · firing 알람 · Collector · Argo CD · 데이터 없음)을 `확인 필요` 로 둔 것은 구현에서 정한 값이며 승인자가 PR 에서 확인한다
 - **예외** (팀 규칙 1 · 2 번): 장애 주입(`scenarios/flag.sh paymentFailure …` 등)은 사람이 직접 실행한다. Claude 는 실행하지 않고, 주입 전후의 관측 데이터를 읽기 전용으로 조회해 원인을 좁힌다. 승인자: @TeddySB2
+- Headless (6-2): 정기 실행에서 Claude 에게 허용하는 것은 Grafana MCP 의 Prometheus 조회(`query_prometheus` · `list_prometheus_metric_names` · `list_prometheus_label_names` · `list_prometheus_label_values` · `list_datasources`)와 `kubectl get applications.argoproj.io -n argocd …` 한 형태뿐이다(`scripts/headless/jobs/daily-health.sh`, `scripts/headless/hooks/only-argocd-apps.sh`). 프로젝트 설정(`.claude/settings.json`)의 allow 는 읽지 않는다(`--restricted`). Slack · GitHub · 파일 쓰기 · `git` 은 쓰지 못한다. prod 는 정기 실행 대상이 아니다. 승인자: @TeddySB2
+- **예외** (7장 "토큰은 사람이 발급" · 팀 규칙 6 번): Headless 실행 틀(`scripts/headless/run.sh`, 셸)은 사람이 없는 시각에 Grafana port-forward 를 열고 `scripts/grafana-sa-token.sh` 로 Viewer 토큰을 발급한다. 이 스크립트는 Secret `observability/grafana-admin` 을 읽는다. 읽는 것은 Claude 가 아니라 틀이고, 토큰은 틀의 변수와 Claude 프로세스의 환경 변수로만 Grafana MCP 에 전달한다(파일 · 로그 · 감사 로그에 남기지 않는다. 만료 15분). Claude 가 환경 변수를 읽지 못하게 Bash 를 위 한 형태로 막는다. 대화형 세션의 토큰은 지금처럼 사람이 발급한다. 승인자: @TeddySB2
 
 ## 5. 완료 증거
 
@@ -120,6 +123,7 @@
 | 월 예산 상한 · 알림 대상 | 미정 |
 | Claude 의 Slack 사용 범위 (4장 Slack: 쓰기 `#ops-daily` 만, 보내기 · 읽기 매번 승인) | @TeddySB2 |
 | 아침 점검 판정 기준 · 에스컬레이션 (Slack 멘션, GitHub Issue 생성 — 4장) | @TeddySB2 |
+| 아침 점검 정기 실행(Headless): 허용 도구 · 한도 · 시각, 실행 틀의 토큰 발급 (예외 — 4장) | @TeddySB2 |
 
 ## 7. 먼저 답할 운영 질문
 
@@ -164,7 +168,7 @@
 | D4. 노드 · HPA 가 움직였나 | `kube_node_created`, HPA 이벤트, `kubectl get events -n otel-demo-dev --sort-by=.lastTimestamp` |
 
 **Claude 의 조회 규칙**
-- 경로: Grafana MCP(`.mcp.json`, Viewer 서비스 계정 토큰 · 쓰기 도구 없음)로 조회한다. 토큰은 사람이 `scripts/grafana-sa-token.sh` 로 발급해 셸 환경 변수로만 둔다(파일 · Git 에 남기지 않음). 검증 스크립트(`tests/signals.sh`)는 지금처럼 port-forward 된 HTTP API 를 쓴다.
+- 경로: Grafana MCP(`.mcp.json`, Viewer 서비스 계정 토큰 · 쓰기 도구 없음)로 조회한다. 토큰은 사람이 `scripts/grafana-sa-token.sh` 로 발급해 셸 환경 변수로만 둔다(파일 · Git 에 남기지 않음). 정기 실행(Headless)에서는 실행 틀이 발급한다(4장 예외). 검증 스크립트(`tests/signals.sh`)는 지금처럼 port-forward 된 HTTP API 를 쓴다.
 - 순서: A1/A2(메트릭) → A3 으로 서비스 좁히기 → Tempo 에서 ERROR span 과 trace_id → 그 trace_id 로 Loki. 항상 C 를 먼저 배제한다(데이터가 없는 것과 장애를 구분).
 - 답 형식: 결론 한 줄 + 근거(쿼리 원문, 시간 범위, 데이터소스, 결과 수치). 근거 없는 추정은 "가정" 이라고 쓴다.
 

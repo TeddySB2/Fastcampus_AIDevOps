@@ -20,3 +20,5 @@ kubeconfig*
 .claude/settings.local.json
 *.tfvars
 !*.tfvars.example
+# Headless 실행 결과 · 감사 로그 (scripts/headless)
+.headless/

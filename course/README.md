@@ -358,9 +358,22 @@ git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p6-*:re
 git switch part3 && git pull origin part3
 git restore --source p6-ch1-start -- docs/requirements/automation.md
 git add docs/requirements && git commit -m "docs: 반복 운영 업무 자동화 회의 메모" && git push origin part3
-claude --version        # Headless(claude -p) 옵션 --permission-mode dontAsk · --max-turns · --max-budget-usd 를 쓴다
+claude --version        # Headless(claude -p) 옵션 --restricted · --permission-mode dontAsk · --max-turns · --max-budget-usd 를 쓴다
 ```
 
 | 클립 | 태그 | 상태 |
 | --- | --- | --- |
 | 1-1 | `p6-ch1-start` | Part 5 완료 상태 + 회의 메모 `docs/requirements/automation.md`. 자동화 후보 목록 · Headless 실행 틀 없음 |
+| 1-2 | `p6-ch1-2-start` | 1-1 결과(`docs/automation/catalog.md`, "걸린 곳" 1 · 2 미정) + 회의 메모 수정. Headless 실행 틀 없음 |
+
+1-2 를 마치면 아침 점검이 매일 07:00 에 돈다(`scripts/headless/README.md`).
+
+```bash
+./scripts/headless/run.sh daily-health          # dry-run: 무엇을 할지만 본다
+./scripts/headless/run.sh daily-health --run    # 처음 한 번은 직접 (토큰 발급이 Secret 을 읽는다)
+cat .headless/audit.log                         # turns · cost_usd · exit 확인
+whence -ap claude                               # launchd PATH 에 넣을 실제 경로 (터미널 래퍼 · 임시 shim 경로 말고)
+```
+
+- launchd 는 셸 설정을 읽지 않는다. plist 예시의 PATH 에 claude · kubectl · aws · uvx 가 있는 폴더가 모두 들어 있어야 한다.
+- 맥이 07:00 에 잠들어 있었으면 깨어난 뒤 한 번 돈다. 꺼져 있었으면 그날은 없다. 3장은 7일치 결과(`.headless/daily-health/`)를 쓴다.

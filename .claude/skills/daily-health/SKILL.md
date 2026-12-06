@@ -129,7 +129,7 @@ kubectl get applications.argoproj.io -n argocd -o custom-columns='NAME:.metadata
 
 - Prometheus 에 Argo CD 메트릭(`argocd_app_info`)이 없어 이 항목만 kubectl 로 본다. 실행 전에 `kubectl config current-context` 가 스펙의 클러스터인지 확인한다. 데이터소스는 "kubectl(Application 리소스)", 시각은 실행 시각으로 적는다.
 - 모든 앱이 `Synced` · `Healthy` 면 `정상`. 아닌 앱은 `확인 필요` 로 이름 · Sync · Health 를 적고 다음 단계로 `argocd app get <앱>` 또는 `/deploy-triage` 를 가리킨다.
-- `AUTO` 가 `<none>` 인 앱은 수동 Sync 다(`specs/eks-demo.md`: `otel-demo-prod`). `OutOfSync` 여도 자동으로 맞춰지지 않는 것이 설계이므로 "수동 Sync 앱" 이라고 구분해 적는다. 의도된 상태인지는 사람이 판단한다.
+- `AUTO` 가 `<none>` 인 앱은 수동 Sync 다(`specs/eks-demo.md`: `otel-demo-prod`, 사람이 Sync 해 승격한다). 승격 전이거나 승격을 기다리는 상태, 곧 Sync `OutOfSync` 이고 Health 가 `Healthy` · `Missing`(아직 배포 안 함)이면 판정에 넣지 않고 `정상` 으로 둔다. 결과 칸에 "수동 Sync 앱: <이름> <Sync> · <Health> (승격 전, 기록)" 으로 적는다. 수동 Sync 앱이라도 Health 가 `Degraded` · `Progressing` · `Unknown` 이면 배포된 것이 망가진 것이므로 `확인 필요` 다.
 - `LAST`(마지막 Sync 완료, UTC)가 24시간 안이면 "지난 24시간 안에 배포 있음" 으로 KST 로 바꿔 적는다. B1 · B4 가 나쁠 때 먼저 볼 단서다.
 - `argocd app sync` 는 실행하지 않는다.
 
@@ -146,7 +146,7 @@ kubectl get applications.argoproj.io -n argocd -o custom-columns='NAME:.metadata
 | B3 노드 여유 | — | — | 임계가 스펙에 없어 숫자만 보고 |
 | firing 알람 (Watchdog · 주문 알람 제외) | — | 지금 firing | 없음 |
 | Collector 전송 실패 | — | 최근 10분에도 실패, 또는 24시간 보낸 건수 0 | 24시간 안에 실패했지만 최근 10분은 0 |
-| Argo CD 앱 | — | 지금 Synced · Healthy 가 아닌 앱 (수동 Sync 앱은 구분해 적는다) | 전부 Synced · Healthy |
+| Argo CD 앱 | — | 지금 Synced · Healthy 가 아닌 자동 Sync 앱, 또는 Health 가 `Degraded` · `Progressing` · `Unknown` 인 수동 Sync 앱 | 전부 Synced · Healthy. 수동 Sync 앱의 승격 전 상태(`OutOfSync` + `Healthy` · `Missing`) |
 | C 수집 · 데이터 없음 · 조회 실패 | — | 판정할 데이터가 없는 항목 | — |
 
 - `즉시 대응` 은 **주문(B4)뿐**이다. 다른 항목은 아무리 나빠 보여도 `확인 필요` 까지만 올린다. 등급을 올리는 것은 사람이 정한다(스펙 6장 알람 등급 미정).
@@ -206,7 +206,7 @@ gh issue create --title '<위 제목>' --body-file <본문 파일>
 
 - 본문: 무엇이 보였는지(리소스 이름 · 수치), 판정 근거(쿼리 원문 · 시간 범위 KST · 데이터소스), 다음에 볼 것(`/obs-ask` · `/deploy-triage` 또는 사람이 실행할 명령), 마지막 줄에 "아침 점검 <날짜> 에서 생성". 원인은 단정하지 않는다. Secret · 토큰 · 개인정보는 넣지 않는다.
 - firing 알람이 다른 행과 같은 리소스를 가리키면(예: `KubePodCrashLooping` 과 B1 의 CrashLoop Pod) 그 행의 Issue 본문에 알람을 함께 적고 알람 Issue 는 따로 만들지 않는다.
-- 수동 Sync 앱(`AUTO` 가 `<none>`)이 Synced · Healthy 가 아닌 것은 Issue 를 만들지 않는다. 의도된 상태일 수 있어 보고에 구분해 적고 사람이 판단한다.
+- 수동 Sync 앱(`AUTO` 가 `<none>`)은 Issue 를 만들지 않는다. 승격 전 상태는 `정상` 이라 대상이 아니고, Health 가 나빠 `확인 필요` 가 된 경우도 승격은 사람이 직접 한 일이라 보고에 구분해 적고 사람이 판단한다.
 - 라벨 · 담당자 · 마일스톤은 붙이지 않는다(저장소에 정해진 것이 없다). Issue 를 닫거나 고치는 일은 하지 않는다. 사람이 한다.
 - **조회 실패**(Grafana 연결 · 권한 · 타임아웃, kubectl 오류)로 `확인 필요` 가 된 항목은 Issue 를 만들지 않는다. 실행한 사람의 연결 문제일 수 있고 관측한 사실이 없다. 대화의 "확인하지 못한 것" 에만 적는다.
 

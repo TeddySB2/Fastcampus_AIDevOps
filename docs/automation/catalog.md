@@ -56,8 +56,8 @@
 | # | 업무 | 빈도 | 판단 | 영향 | 되돌리기 | 검증 | 위험도 | 지금 | 상한 | 근거 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | B1 | 실행 전 확인: AWS 계정 · 리전 · kubectl context | 세션마다 | 기준표 (기대값과 대조). 계정 ID 대조는 사람 | 없음 | 없음 | 쉬움 | **낮음** | L0 · L1 섞임 (context 는 Skill 이 출력, 계정 ID 는 사람이 대조) | L1 (계정 ID 대조는 L0 로 남는다 — 기대값이 저장소에 없다) | `specs/eks-demo.md:26`, `.claude/skills/deploy-triage/SKILL.md:12` |
-| B2 | port-forward 열기 (Grafana 3000, 검증용 Prometheus · Tempo · Loki, frontend-proxy 8080) | 세션마다 | 기준표 | 없음 (맥의 로컬 프로세스) | 쉬움 — 프로세스를 끝낸다 | 쉬움 | **낮음** | L0 (사람이 연다) | 미정 — 6장 1 | `tests/signals.sh:6-10`, `tests/smoke.sh` 머리말, `scripts/grafana-sa-token.sh:3` |
-| B3 | Grafana Viewer 토큰 발급 (`scripts/grafana-sa-token.sh`) | 8시간마다, 그리고 Grafana Pod 가 재시작할 때마다 | 기준표 | 팀 — admin 비밀번호를 다룬다 | 쉬움 — 토큰은 만료된다 | 쉬움 (역할이 Viewer 가 아니면 멈춘다) | **높음** — Secret 을 읽고 Grafana 에 서비스 계정을 만든다 | L0 | L0 (팀 규칙 6) | `scripts/grafana-sa-token.sh:5-7` · `:12` · `:14-15` · `:27` |
+| B2 | port-forward 열기 (Grafana 3000, 검증용 Prometheus · Tempo · Loki, frontend-proxy 8080) | 세션마다 | 기준표 | 없음 (맥의 로컬 프로세스) | 쉬움 — 프로세스를 끝낸다 | 쉬움 | **낮음** | L0 (사람이 연다). 정기 실행에서는 실행 틀(셸)이 전용 포트로 열고 닫는다 | 대화형은 그대로. 정기 실행은 틀이 한다 — 6장 1 | `tests/signals.sh:6-10`, `tests/smoke.sh` 머리말, `scripts/grafana-sa-token.sh:3` |
+| B3 | Grafana Viewer 토큰 발급 (`scripts/grafana-sa-token.sh`) | 8시간마다, 그리고 Grafana Pod 가 재시작할 때마다 | 기준표 | 팀 — admin 비밀번호를 다룬다 | 쉬움 — 토큰은 만료된다 | 쉬움 (역할이 Viewer 가 아니면 멈춘다) | **높음** — Secret 을 읽고 Grafana 에 서비스 계정을 만든다 | L0. 정기 실행에서는 실행 틀(셸)이 발급한다 (스펙 4장 예외) | L0 — Claude 는 하지 않는다 (팀 규칙 6). 틀의 발급은 6장 1 | `scripts/grafana-sa-token.sh:5-7` · `:12` · `:14-15` · `:27` |
 
 ## 3. 변경 · 배포
 
@@ -106,10 +106,10 @@
 
 ## 6. 분류하면서 걸린 곳
 
-1 · 2 는 **미정**이다. 정기 실행의 틀(`scripts/headless/`)을 만드는 다음 작업에서 정한다(결정 @TeddySB2, 2026-12-06). 3 은 결정됐다. 4 ~ 7 은 정해진 것이 없다.
+1 · 2 · 3 은 결정됐다(@TeddySB2, 2026-12-06). 1 · 2 는 정기 실행의 틀(`scripts/headless/`)에 반영했다. 4 ~ 7 은 정해진 것이 없다.
 
-1. **(미정) A1 의 정기 실행은 B2 · B3 에 막힌다.** Grafana MCP 는 port-forward 된 Grafana 와 Viewer 토큰이 있어야 한다. 토큰은 기본 8시간에 만료되고 Grafana Pod 가 재시작하면 서비스 계정째 사라진다(`scripts/grafana-sa-token.sh:6-7`). 발급은 Secret 을 읽으므로 L0 다. 사람이 없는 시각에 유효한 토큰과 port-forward 를 누가 준비하는지 정해야 한다. 준비가 안 됐으면 실행은 "조회 실패 → 멈추고 알린다" 로 끝나야 한다(`automation.md:50`).
-2. **(미정) A1 의 8 단계는 kubectl 을 쓴다**(`SKILL.md:124-131`). 당번의 맥에 AWS 자격 증명과 kubeconfig 가 그 시각에 유효해야 한다. Headless 에 허용할 조회 도구에 `kubectl get` 을 넣을지 정해야 한다.
+1. **(결정) A1 의 정기 실행은 B2 · B3 에 막힌다.** Grafana MCP 는 port-forward 된 Grafana 와 Viewer 토큰이 있어야 한다. 토큰은 기본 8시간에 만료되고 Grafana Pod 가 재시작하면 서비스 계정째 사라진다(`scripts/grafana-sa-token.sh:6-7`). 발급은 Secret 을 읽으므로 L0 다. 사람이 없는 시각에 유효한 토큰과 port-forward 를 누가 준비하는지 정해야 한다. 준비가 안 됐으면 실행은 "조회 실패 → 멈추고 알린다" 로 끝나야 한다(`automation.md:50`). **결정: 실행 틀(셸)이 준비한다.** 틀이 전용 포트로 port-forward 를 열고 `scripts/grafana-sa-token.sh` 로 15분짜리 Viewer 토큰을 발급해 변수로만 넘긴다. Secret 을 읽는 것은 틀이고 Claude 가 아니다(`specs/observability.md` 4장 예외). B3 은 Claude 에게는 여전히 L0 다. 준비에 실패하면 Claude 를 부르지 않고 종료 코드 20 과 알림으로 끝낸다(`scripts/headless/run.sh`).
+2. **(결정) A1 의 8 단계는 kubectl 을 쓴다**(`SKILL.md:124-131`). 당번의 맥에 AWS 자격 증명과 kubeconfig 가 그 시각에 유효해야 한다. Headless 에 허용할 조회 도구에 `kubectl get` 을 넣을지 정해야 한다. **결정: Argo CD 앱 조회 한 형태만 허용한다** — `kubectl get applications.argoproj.io -n argocd …`. 다른 `kubectl get` · Bash 명령은 막는다(`scripts/headless/hooks/only-argocd-apps.sh`). context 와 자격 증명은 틀이 실행 전에 확인하고, 유효하지 않으면 종료 코드 20 으로 끝낸다.
 3. **(결정) L2 의 뜻과 지금 권한이 다르다.** 메모의 L2 는 "사람이 발송한다" 인데, 대화형에서는 Slack 보내기와 Issue 생성을 사람이 승인하면 Claude 가 실행한다(`ask`, `.claude/settings.json:48-51`). 글자 그대로면 L3 에 가깝다. 이 표는 메모의 예("공지 초안" 이 L2)를 따라 L2 로 적었다. PR 은 초안 자체가 PR 이라 어긋나지 않는다. **결정: L2 로 본다**(@TeddySB2, 2026-12-06). 매번 승인하는 Slack 보내기 · Issue 생성은 L2 다.
 4. **`[daily-health]` Issue 두 건이 2026-11-21 부터 열려 있다**(#49 CrashLoop: `otel-demo-dev/email`, #50 Argo CD: `otel-demo-dev` — `gh issue list --state all`, 2026-12-06 조회). 같은 제목이 열려 있으면 새로 만들지 않으므로(`SKILL.md:199`), 닫지 않으면 같은 문제가 다시 생겨도 기록이 남지 않는다. A5 의 담당이 없다.
 5. **gitops · infra 변경은 CI 가 검사하지 않는다.** CI 는 `app/product-catalog` 가 바뀔 때만 돈다(`.github/workflows/ci.yaml:12-16`). C1 의 `helm template` · `kubeconform` · `checkov` · `tests/alerts/run.sh` 는 손으로 돌린다. Claude 보다 CI 에 넣을 후보다(이 메모의 범위 밖).

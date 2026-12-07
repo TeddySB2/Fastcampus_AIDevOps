@@ -59,6 +59,7 @@
 - (5-3 추가) 아침 점검(`/daily-health`)의 판정과 에스컬레이션. 판정은 정상 · 확인 필요 · 즉시 대응 세 단계이고 **지금 벌어지고 있는 것만** 올린다(지나간 것은 정상으로 기록만). 즉시 대응은 주문뿐이다: 24시간 실패율 · p95 가 9장 목표를 넘거나 `OrderFailureRateHigh` 가 firing. 확인 필요: 지금 CrashLoop 인 컨테이너, 지금 최대 replicas 에 붙은 HPA 등. 즉시 대응은 `#ops-daily` 에 @TeddySB2 를 멘션해 보내고, 확인 필요는 GitHub Issue 로 남긴다(같은 제목이 열려 있으면 만들지 않는다). 기준표 · 제목 형식은 Skill 에 둔다 — `.claude/skills/daily-health/SKILL.md`, `.claude/settings.json`
 - (2-3 추가) 알람 단위 테스트: 가짜 메트릭으로 울리는 경우 · 울리지 않는 경우 · 알려진 한계를 시나리오로 고정한다(`promtool test rules`, 클러스터 불필요) — `tests/alerts`
 - (6-2 추가) 아침 점검의 정기 실행(Headless). 당번의 맥에서 launchd 가 매일 07:00 에 `scripts/headless/run.sh daily-health --run` 을 돌린다. Claude 는 `/daily-health` 의 조회 · 판정 · 보고(0 ~ 9 · 11 단계)만 하고, Slack · Issue 는 문안만 결과 파일에 남겨 사람이 보낸다. 가드레일(dry-run 기본 · 권한 최소 · 멱등 · 잠금 · 한도 · 재시도 · 감사 로그 · 멈추고 알린다)은 `docs/requirements/automation.md` 를 따른다. 한도는 600초 · 40턴 · $2, 출력은 `.headless/`(Git 에 올리지 않는다) — `scripts/headless`
+- (Part 6 2-1 추가) Claude 의 Jira 연결(Atlassian Rovo MCP, `.mcp.json` 의 `atlassian`, OAuth 로 연결한 사람의 권한). 프로젝트 `OPS` 하나만 쓴다. 조회는 허용, 이슈 만들기 · 댓글은 호출마다 사람 승인, 수정 · 상태 변경 · 담당자 지정 · 삭제 · 링크와 Confluence 는 금지(4장). Slack 공지와 Jira 이슈를 같은 사실로 만드는 템플릿을 둔다. 장애 공유 Skill 과 중요도 분기 Hook 은 다음 작업(2-2)이다 — `.mcp.json`, `.claude/settings.json`, `CLAUDE.md`, `docs/templates/incident-share.md`. 근거: `docs/requirements/ticketing.md`
 
 제외 (별도 요구사항 필요)
 - 위 주문 실패 알람(burn-rate 3단계) 외의 알람 룰 · 기록(recording) 규칙 · 알람 등급 · 수신처 (알람 정책 회의 뒤 별도 작업). Alertmanager 는 설치만 하고 라우팅은 비워 둔다
@@ -93,6 +94,21 @@
   | 리스트 쓰기 | `create_list` · `update_list` · `add_list_record` · `update_list_record` | 금지 (deny) |
 
   **한계**: 권한 규칙은 도구 이름만 가리고 채널은 가리지 못한다. "`#ops-daily` 한 곳" 은 팀 규칙(`CLAUDE.md` "Slack 사용")과 승인 화면에서 사람이 `channel_id` 를 확인하는 것으로 지킨다. 요청자가 정한 것은 검색 · 채널 생성 · 캔버스 · 파일 업로드 금지와 보내기 · 읽기 승인이다. 리액션(ask) · 리스트 쓰기(deny) · 캔버스 읽기(deny)의 분류는 구현에서 정한 값이며 승인자가 PR 에서 확인한다. Alertmanager 의 Slack 수신처는 이 항목과 별개다(3장 제외, 알람 정책 회의)
+- Jira (Part 6 2-1): Claude 는 Atlassian MCP 로만 Jira 를 쓴다. 범위는 아래 표와 같고 `.claude/settings.json` 의 `allow` · `ask` · `deny` 로 강제한다(도구 이름은 연결 뒤 실제 목록에서 확인해 그 파일에 적는다). "Claude 는 읽기 전용으로 조회 · 분석 · PR 작성까지만" (이 장 첫 항목)에 더해지는 쓰기 경로다. 승인자: @TeddySB2
+
+  | 동작 | 도구 (`mcp__atlassian__*`) | 권한 |
+  | --- | --- | --- |
+  | 이슈 · 댓글 조회, JQL 검색, 사이트(cloudId) 조회 | `getJiraIssue` · `listJiraIssueComments` · `searchJiraIssuesUsingJql` · `getAccessibleAtlassianResources` | 허용 (allow) |
+  | 이슈 만들기, 댓글 달기 (`OPS` 만) | `createJiraIssue` · `addOrEditJiraIssueComment` | 매번 승인 (ask) |
+  | 프로젝트 · 이슈 유형 조회 (목록에 직접 나오지 않는 읽기 동작) | `discover` · `executeRead` | 매번 승인 (ask) |
+  | 이슈 수정 · 상태 변경 | `editJiraIssue` · `transitionJiraIssue` | 금지 (deny) |
+  | 목록에 직접 나오지 않는 도구로 쓰기 · 삭제 (담당자 지정 · 삭제 · 링크 · 작업 기록 포함) | `executeWrite` · `executeDestructive` | 금지 (deny) |
+  | Confluence | `createConfluenceContent` · `updateConfluenceContent` · `getConfluenceContent` · `searchConfluence` | 금지 (deny) |
+  | 그 밖의 제품 · 제품을 가리지 않는 검색 · 사람 정보 | `search` · `addGraphContext` · `getGraphContext` · `getGraphObject` · `getLoomObjectsContent` · `getCollaborators` · `getPeopleInfo` · `getWorkActivity` · `getWorkPortfolio` · `atlassianUserInfo` | 금지 (deny) |
+
+  도구 이름은 2026-12-07 연결 뒤의 실제 목록(26개)이며 전부 위 표의 한 칸에 들어 있다. 서버가 도구를 더하면 규칙에 없는 도구는 승인을 묻는다(기본 동작). 그때 이 표와 `.claude/settings.json` 을 함께 고친다.
+
+  **한계**: 권한 규칙은 도구 이름만 가리고 프로젝트(`OPS`)와 심각도는 가리지 못한다. 2-1 에서는 팀 규칙(`CLAUDE.md` "Jira 사용")과 승인 화면에서 사람이 프로젝트 키를 확인하는 것으로 지키고, 2-2 에서 Hook 으로 막는다. 심각도는 IC 가 확정한 값으로만 등록한다. Headless(정기 실행)에서는 Jira 를 쓰지 않는다. `addOrEditJiraIssueComment` 는 도구 하나로 댓글 수정도 하므로(`commentId`) 권한 규칙으로는 "달기" 만 허용하지 못한다. `commentId` 를 넣지 않는 것은 템플릿과 승인 화면으로 지킨다. 프로젝트 · 이슈 유형 조회는 직접 나오는 도구가 없어 `discover` → `executeRead` 로만 된다. `executeRead` 는 Confluence 등 모든 제품의 읽기를 실행할 수 있어 요구사항의 "조회 허용" 보다 좁게 매번 승인으로 두었다. 이 분류와 `atlassianUserInfo`(계정 ID 를 돌려준다) · `search`(Jira 와 Confluence 를 함께 찾는다)의 금지는 구현에서 정한 값이며 승인자가 PR 에서 확인한다
 - GitHub Issue (5-3): Claude 는 아침 점검의 `확인 필요` 항목에 한해 이 저장소에 Issue 를 만든다(`gh issue create`, `.claude/settings.json` 의 `ask` 로 매번 승인). 만들기 전에 열린 Issue 를 조회해 같은 제목이 있으면 만들지 않는다. Issue 닫기 · 수정 · 댓글 · 라벨 · 담당자 지정은 하지 않는다. "Claude 는 읽기 전용으로 조회 · 분석 · PR 작성까지만" (이 장 첫 항목)에 더해지는 쓰기 경로다. 클러스터 · AWS 는 여전히 바꾸지 않는다. 승인자: @TeddySB2
 - 아침 점검의 `즉시 대응` · `확인 필요` 는 점검 보고의 판정이며 알람 등급(6장 미정)이 아니다. PrometheusRule 에 `severity` 를 붙이거나 Alertmanager 수신처를 두지 않는다(3장 제외 그대로). 요청자가 정한 것은 주문 · 재시작 · HPA 의 기준과 두 에스컬레이션 경로다. 그 밖의 항목(NotReady · Pending · firing 알람 · Collector · Argo CD · 데이터 없음)을 `확인 필요` 로 둔 것은 구현에서 정한 값이며 승인자가 PR 에서 확인한다
 - **예외** (팀 규칙 1 · 2 번): 장애 주입(`scenarios/flag.sh paymentFailure …` 등)은 사람이 직접 실행한다. Claude 는 실행하지 않고, 주입 전후의 관측 데이터를 읽기 전용으로 조회해 원인을 좁힌다. 승인자: @TeddySB2
@@ -122,6 +138,7 @@
 | 알람 등급 · 수신처 · 그 밖의 알람 지표 | 미정 (알람 정책 회의) |
 | 월 예산 상한 · 알림 대상 | 미정 |
 | Claude 의 Slack 사용 범위 (4장 Slack: 쓰기 `#ops-daily` 만, 보내기 · 읽기 매번 승인) | @TeddySB2 |
+| Claude 의 Jira 사용 범위 (4장 Jira: `OPS` 만, 조회 허용, 이슈 만들기 · 댓글 매번 승인) | @TeddySB2 |
 | 아침 점검 판정 기준 · 에스컬레이션 (Slack 멘션, GitHub Issue 생성 — 4장) | @TeddySB2 |
 | 아침 점검 정기 실행(Headless): 허용 도구 · 한도 · 시각, 실행 틀의 토큰 발급 (예외 — 4장) | @TeddySB2 |
 

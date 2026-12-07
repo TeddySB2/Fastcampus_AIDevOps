@@ -347,7 +347,7 @@ Part 5 를 끝낸 저장소(`part3`)에서 그대로 이어 간다.
 | --- | --- | --- |
 | AWS Billing → **Cost Explorer 활성화**, 비용 할당 태그(`Project` · `Environment` · `expires`) **활성화** | 데이터가 쌓이는 데 최대 24시간. 태그는 활성화한 뒤의 비용에만 붙는다. **지금 켠다** | 4장 · 5장 |
 | Jira Cloud 무료 사이트 + 프로젝트 하나(키 `OPS`) | Slack · Jira 연동 실습 | 2장 |
-| 1장의 아침 점검 Headless 를 매일 돌려 둔다 | 3장 주간 리포트가 그 일일 결과를 모은다(메트릭 보존이 2일이라 7일치를 Prometheus 로 다시 볼 수 없다) | 3장 |
+| (선택) 1장의 아침 점검 Headless 를 매일 돌려 둔다 | 한 번에 약 $0.8 이 든다. 돌리지 않아도 3장을 따라올 수 있다 | 3장 |
 
 ## 1장 준비 (반복 운영 업무 자동화)
 
@@ -366,7 +366,7 @@ claude --version        # Headless(claude -p) 옵션 --restricted · --permissio
 | 1-1 | `p6-ch1-start` | Part 5 완료 상태 + 회의 메모 `docs/requirements/automation.md`. 자동화 후보 목록 · Headless 실행 틀 없음 |
 | 1-2 | `p6-ch1-2-start` | 1-1 결과(`docs/automation/catalog.md`, "걸린 곳" 1 · 2 미정) + 회의 메모 수정. Headless 실행 틀 없음 |
 
-1-2 를 마치면 아침 점검이 매일 07:00 에 돈다(`scripts/headless/README.md`).
+1-2 를 마치면 아침 점검을 매일 07:00 에 돌릴 수 있다(`scripts/headless/README.md`). 정기 실행은 한 번에 약 $0.8 이 들므로 켤지는 각자 정한다.
 
 ```bash
 ./scripts/headless/run.sh daily-health          # dry-run: 무엇을 할지만 본다
@@ -376,4 +376,29 @@ whence -ap claude                               # launchd PATH 에 넣을 실제
 ```
 
 - launchd 는 셸 설정을 읽지 않는다. plist 예시의 PATH 에 claude · kubectl · aws · uvx 가 있는 폴더가 모두 들어 있어야 한다.
-- 맥이 07:00 에 잠들어 있었으면 깨어난 뒤 한 번 돈다. 꺼져 있었으면 그날은 없다. 3장은 7일치 결과(`.headless/daily-health/`)를 쓴다.
+- 맥이 07:00 에 잠들어 있었으면 깨어난 뒤 한 번 돈다. 꺼져 있었으면 그날은 없다. 해제는 `launchctl bootout gui/$(id -u)/com.ai-devops-lab.headless.daily-health`.
+
+## 2장 준비 (Slack · Jira 연동)
+
+**Jira Cloud 무료 사이트와 프로젝트 `OPS`** (사람이, 한 번)
+
+1. https://www.atlassian.com/software/jira/free 에서 무료로 가입한다. 사이트 주소(`<이름>.atlassian.net`)를 정한다.
+2. 프로젝트 만들기 → 템플릿 **Kanban** → 이름 `OPS`, 키 `OPS`.
+3. 이슈 유형에 `Task` 가 있는지 본다. 라벨(`sev1` ~ `sev4` 등)은 이슈를 만들 때 생기므로 미리 만들지 않는다.
+
+**회의 메모와 시작 상태**
+
+```bash
+git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p6-*:refs/tags/p6-*'
+git switch part3 && git pull origin part3
+git restore --source p6-ch2-start -- docs/requirements/ticketing.md
+git add docs/requirements && git commit -m "docs: 장애 공유 · Jira 이슈 회의 메모" && git push origin part3
+```
+
+- Jira 연결은 2-1 에서 Claude 가 `.mcp.json` 에 넣고, 로그인(OAuth)은 사람이 `/mcp` 에서 한다. 엔드포인트는 Atlassian 공식 문서의 Claude Code 안내를 따른다(촬영 시점 `https://mcp.atlassian.com/v2/mcp`).
+- 2-2 는 12-05 모의 장애 기록(`docs/incidents/2026-12-05-payment-failure.md`, Part 5)을 재료로 쓴다.
+
+| 클립 | 태그 | 상태 |
+| --- | --- | --- |
+| 2-1 | `p6-ch2-start` | 1장 완료(`scripts/headless/`) + 회의 메모 `docs/requirements/ticketing.md`. Jira 연결 없음 |
+| 2-2 | `p6-ch2-2-start` | 2-1 결과: Jira 연결 · 권한 규칙 · 템플릿. 장애 공유 Skill · 중요도 분기 Hook 없음 |

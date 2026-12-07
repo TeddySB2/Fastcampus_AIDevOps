@@ -94,7 +94,7 @@
   | 리스트 쓰기 | `create_list` · `update_list` · `add_list_record` · `update_list_record` | 금지 (deny) |
 
   **한계**: 권한 규칙은 도구 이름만 가리고 채널은 가리지 못한다. "`#ops-daily` 한 곳" 은 팀 규칙(`CLAUDE.md` "Slack 사용")과 승인 화면에서 사람이 `channel_id` 를 확인하는 것으로 지킨다. 요청자가 정한 것은 검색 · 채널 생성 · 캔버스 · 파일 업로드 금지와 보내기 · 읽기 승인이다. 리액션(ask) · 리스트 쓰기(deny) · 캔버스 읽기(deny)의 분류는 구현에서 정한 값이며 승인자가 PR 에서 확인한다. Alertmanager 의 Slack 수신처는 이 항목과 별개다(3장 제외, 알람 정책 회의)
-- Jira (Part 6 2-1): Claude 는 Atlassian MCP 로만 Jira 를 쓴다. 범위는 아래 표와 같고 `.claude/settings.json` 의 `allow` · `ask` · `deny` 로 강제한다(도구 이름은 연결 뒤 실제 목록에서 확인해 그 파일에 적는다). "Claude 는 읽기 전용으로 조회 · 분석 · PR 작성까지만" (이 장 첫 항목)에 더해지는 쓰기 경로다. 승인자: 미정 (PR 에서 확정)
+- Jira (Part 6 2-1): Claude 는 Atlassian MCP 로만 Jira 를 쓴다. 범위는 아래 표와 같고 `.claude/settings.json` 의 `allow` · `ask` · `deny` 로 강제한다(도구 이름은 연결 뒤 실제 목록에서 확인해 그 파일에 적는다). "Claude 는 읽기 전용으로 조회 · 분석 · PR 작성까지만" (이 장 첫 항목)에 더해지는 쓰기 경로다. 승인자: @TeddySB2
 
   | 동작 | 도구 (`mcp__atlassian__*`) | 권한 |
   | --- | --- | --- |

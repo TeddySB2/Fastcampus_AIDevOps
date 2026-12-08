@@ -64,7 +64,6 @@
       "mcp__slack__slack_get_reactions",
       "mcp__slack__slack_list_channel_members",
       "mcp__slack__slack_list_user_channels",
-      "mcp__atlassian__createJiraIssue",
       "mcp__atlassian__addOrEditJiraIssueComment",
       "mcp__atlassian__discover",
       "mcp__atlassian__executeRead"
@@ -166,6 +165,12 @@
         "matcher": "Bash",
         "hooks": [
           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-kube-context.sh" }
+        ]
+      },
+      {
+        "matcher": "mcp__atlassian__createJiraIssue|mcp__atlassian__addOrEditJiraIssueComment|mcp__slack__slack_send_message|mcp__slack__slack_send_message_draft|mcp__slack__slack_schedule_message",
+        "hooks": [
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/incident-share-gate.py", "timeout": 10 }
         ]
       }
     ],

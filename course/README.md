@@ -402,3 +402,23 @@ git add docs/requirements && git commit -m "docs: 장애 공유 · Jira 이슈 �
 | --- | --- | --- |
 | 2-1 | `p6-ch2-start` | 1장 완료(`scripts/headless/`) + 회의 메모 `docs/requirements/ticketing.md`. Jira 연결 없음 |
 | 2-2 | `p6-ch2-2-start` | 2-1 결과: Jira 연결 · 권한 규칙 · 템플릿. 장애 공유 Skill · 중요도 분기 Hook 없음 |
+
+## 3장 준비 (주간 운영 리포트)
+
+**회의 메모와 시작 상태**
+
+```bash
+git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p6-*:refs/tags/p6-*'
+git switch part3 && git pull origin part3
+git restore --source p6-ch3-start -- docs/requirements/weekly-report.md
+git add docs/requirements && git commit -m "docs: 주간 운영 리포트 회의 메모" && git push origin part3
+```
+
+- 비용 항목은 AWS Cost Explorer 를 읽는다. 미리 켜 둔다(이 장 "미리 해 둘 것"). 내 자격 증명에 `ce:GetCostAndUsage` 권한이 있어야 한다.
+- 메트릭 보존이 2일이라 SLO · 용량은 리포트를 만드는 시각 기준 최근 2일만 잴 수 있다. 리포트가 그 한계를 적는지 보는 것이 이 장의 확인 지점이다.
+- 장애 항목은 Part 5 · 6 의 장애 기록(`docs/incidents/`)과 2장의 Jira `OPS` 이슈를 쓴다.
+
+| 클립 | 태그 | 상태 |
+| --- | --- | --- |
+| 3-1 | `p6-ch3-start` | 2장 완료(Jira 연결 · 장애 공유 Skill) + 회의 메모 `docs/requirements/weekly-report.md`. 리포트 계약 없음 |
+| 3-2 | `p6-ch3-2-start` | 3-1 결과: `docs/reports/CONTRACT.md`. 리포트 Skill · 정기 실행 작업 없음 |

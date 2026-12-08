@@ -81,6 +81,9 @@
 | 19:40 | 조회 | 종료 뒤 확인: 5분 주문 성공 15건 · ERROR 0건, 30분 창 p95 48.5ms. 4시간 창 ERROR 75.3건 · 성공 616.6건, 24시간 창 ERROR 75.1건 · 성공 3897.7건, 30일 예산 사용 추정 6.3% | 조회: Q11 ~ Q13 · Q15 · Q16 (Claude) |
 | 19:40 | 정정 | 위 "16:37:00 이전" 줄의 정정: burn_rate 14.4 는 장애 중에 **두 번** 해제됐다가 다시 떴다. firing 16:00 ~ 16:16 → 없음 16:17 → pending 16:18 ~ 16:19 → firing 16:20 ~ 16:33 → 없음 16:34 ~ 16:35 → pending 16:36 ~ 16:37 → firing 16:38 ~ 16:46 → 해제. burn_rate 6 은 pending 16:26 ~ 16:27, firing 16:28 ~ 17:07 (60초 간격이라 전환 시각은 ±1분) | 조회: Q14 (Claude) |
 | 19:45 | 대응 | 포스트모템 초안 작성 (이 파일의 "포스트모템"). 리뷰 전. 이때 `docs/requirements/lifecycle.md` 의 양식(머리 표 · 출처 네 가지 · 공지 형식)을 처음 확인했고, 이 기록이 그 양식과 다르다는 것을 알았다(포스트모템 7장 막힌 점 1 ~ 3). 머리 표를 덧붙였다 | Claude |
+| 12-08 00:36 경 (분 단위) | 공유 | `/incident-share`: Jira 중복 확인 0건(`alert-OrderFailureRateHigh` · `symptom-image-slow-load`) 뒤 본 장애 이슈 `OPS-7` 등록 (SEV1, 승인 뒤 등록). 본문은 끝의 "공지" 1 | Claude (IC 승인) · 시스템: Jira 응답 |
+| 12-08 00:37 경 (분 단위) | 공유 | `imageSlowLoad` 별건 이슈 `OPS-8` 등록 (SEV3, 승인 없이 등록 — Hook 허용). 본문은 "공지" 2 | Claude · 시스템: Jira 응답 |
+| 12-08 00:37 (분 단위) | 공지 | `#ops-daily` 에 [SEV1][종료] Jira 등록 공지 발송 (message ts `1796657852.305189`). 본문은 "공지" 3 | Claude (IC 승인) · 시스템: Slack ts |
 
 ## 4. 원인
 
@@ -520,3 +523,85 @@ SLO 오류 예산 (SLI-1, 99% · 30일 창)
 - 10d — 포스트모템 4장에 새로 나온 줄(공지 발송 지시 등)을 시간축에 뒤늦은 줄로 덧붙이고, 4장 "7건을 열었고" 를 정정 줄로 바로잡는다.
 - 10e · 10g — IC 의 결정과 리뷰가 남았다.
 - 45분 초과와 `imageSlowLoad` 뒷정리 — 포스트모템 막힌 점 13 · 후속 조치 1 · 11 에 있다.
+
+## 공지
+
+> `/incident-share` 가 낸 것을 보낸 그대로 덧붙인다. 지난 줄은 고치지 않는다. 12-05 의 선언 · 종료 공지 본문은 이 파일에 없다(평가 5d).
+
+### 1. Jira `OPS-7` — 2026-12-08 00:36 경 KST (새 이슈, SEV1, 승인 뒤 등록)
+
+- 프로젝트 `OPS` · 이슈 유형 `Task`
+- 요약: `[SEV1] OrderFailureRateHigh 2026-12-05`
+- 라벨: `sev1` · `incident-2026-12-05` · `alert-OrderFailureRateHigh`
+- 중복 확인: `project = OPS AND labels = "incident-2026-12-05" AND labels = "alert-OrderFailureRateHigh" AND statusCategory != Done` → 0건
+
+```
+## 영향
+- 상태: 종료
+- [모의] dev(otel-demo-dev) 주문의 약 44% 가 결제 거절로 실패
+- 주문 약 173건 중 약 75건 실패(44%) · 시작 2026-12-05 15:41:39 KST
+
+## 증거
+- 쿼리: `sum by (status_code) (increase(traces_span_metrics_calls_total{service_name="checkout", span_name="oteldemo.CheckoutService/PlaceOrder", span_kind="SPAN_KIND_SERVER"}[60m]))`
+- 시간 범위: 2026-12-05 15:42:21 ~ 16:42:21 KST · 데이터소스: Prometheus
+- 결과: 약 173건 중 ERROR 약 75건 (44%)
+- trace_id: c0f5e48ffff11ca9b63760c9d9b4fec3 (첫 payment Charge ERROR, 15:41:39), ceb88df684a04d0c354cf81f37826b02 (마지막, 16:41:54)
+
+## 원인
+장애 주입 플래그 `paymentFailure` = `50%` (모의 장애 출제, 15:41:00 주입). IC 가 16:20:40 에 확인, 16:42:16 에 끔.
+
+## 담당자
+미정   (IC: @TeddySB2)
+
+## 후속 작업
+없음 (정해진 것 없음. 포스트모템 8장의 제안 11건은 담당 · 기한 미정)
+
+## 장애 기록
+docs/incidents/2026-12-05-payment-failure.md
+```
+
+### 2. Jira `OPS-8` — 2026-12-08 00:37 경 KST (새 이슈, SEV3 별건, 승인 없이 등록(SEV3 · SEV4, Hook 허용))
+
+- 프로젝트 `OPS` · 이슈 유형 `Task`
+- 요약: `[SEV3] image-slow-load 2026-12-05`
+- 라벨: `sev3` · `incident-2026-12-05` · `symptom-image-slow-load`
+- 중복 확인: `project = OPS AND labels = "incident-2026-12-05" AND labels = "symptom-image-slow-load" AND statusCategory != Done` → 0건
+
+```
+## 영향
+- 상태: 진행 중 (마지막 확인 2026-12-05 16:42:16 KST 의 `--list` 에서 `10sec` 그대로. 지금 상태는 모름)
+- [모의] dev(otel-demo-dev) 장애 주입 플래그 `imageSlowLoad` 가 `10sec` 로 켜져 있음 (이미지 로딩 지연)
+- 영향 모름 (조회하지 않음) · 시작 2026-12-05 15:40:19 KST
+
+## 증거
+- 쿼리: 없음 (관측 데이터로 조회하지 않았다)
+- 시간 범위: 2026-12-05 15:40:19 ~ 16:42:16 KST · 데이터소스: 없음 (IC 의 `scenarios/flag.sh --list` 출력 16:20:40 · 16:42:16, 출제자 진술)
+- 결과: `imageSlowLoad default=10sec`
+- trace_id: 없음
+
+## 원인
+모의 장애 출제로 15:40:19 에 `imageSlowLoad 10sec` 주입 (출제자 진술). 같은 날 주문 실패(OrderFailureRateHigh)와는 관련 없음.
+
+## 담당자
+미정   (IC: @TeddySB2)
+
+## 후속 작업
+없음
+
+## 장애 기록
+docs/incidents/2026-12-05-payment-failure.md
+```
+
+### 3. Slack `#ops-daily` (`C0CKJRQ8326`) — 2026-12-08 00:37 KST, message_ts `1796657852.305189`
+
+https://aidevoops.slack.com/archives/C0CKJRQ8326/p1796657852305189 (IC 멘션 없음 — 선언 공지가 아니다)
+
+```
+[SEV1][종료] [모의] dev 주문의 약 44% 가 결제 거절로 실패 (2026-12-05)
+영향: 주문 약 173건 중 약 75건 실패 (60분 창 15:42:21 ~ 16:42:21 KST, Prometheus) · 시작 15:41 KST
+원인: 장애 주입 플래그 paymentFailure = 50% (모의 장애 출제)
+지금 하는 일: 없음 (12-05 16:42 플래그 off, 사후 검증 통과, 16:53 경 IC 종료 선언)
+다음 공지: 없음
+IC: TeddySB2 · Jira: OPS-7 · 기록: docs/incidents/2026-12-05-payment-failure.md
+기록: OPS-8 (SEV3, image-slow-load)
+```

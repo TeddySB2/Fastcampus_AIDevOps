@@ -61,6 +61,7 @@
 - (6-2 추가) 아침 점검의 정기 실행(Headless). 당번의 맥에서 launchd 가 매일 07:00 에 `scripts/headless/run.sh daily-health --run` 을 돌린다. Claude 는 `/daily-health` 의 조회 · 판정 · 보고(0 ~ 9 · 11 단계)만 하고, Slack · Issue 는 문안만 결과 파일에 남겨 사람이 보낸다. 가드레일(dry-run 기본 · 권한 최소 · 멱등 · 잠금 · 한도 · 재시도 · 감사 로그 · 멈추고 알린다)은 `docs/requirements/automation.md` 를 따른다. 한도는 600초 · 40턴 · $2, 출력은 `.headless/`(Git 에 올리지 않는다) — `scripts/headless`
 - (Part 6 2-1 추가) Claude 의 Jira 연결(Atlassian Rovo MCP, `.mcp.json` 의 `atlassian`, OAuth 로 연결한 사람의 권한). 프로젝트 `OPS` 하나만 쓴다. 조회는 허용, 이슈 만들기 · 댓글은 호출마다 사람 승인, 수정 · 상태 변경 · 담당자 지정 · 삭제 · 링크와 Confluence 는 금지(4장). Slack 공지와 Jira 이슈를 같은 사실로 만드는 템플릿을 둔다. 장애 공유 Skill 과 중요도 분기 Hook 은 다음 작업(2-2)이다 — `.mcp.json`, `.claude/settings.json`, `CLAUDE.md`, `docs/templates/incident-share.md`. 근거: `docs/requirements/ticketing.md`
 - (Part 6 2-2 추가) 장애 공유 Skill(`/incident-share`)과 중요도 분기 Hook. Skill 은 템플릿(`docs/templates/incident-share.md`)의 사실 표 하나에서 Jira 이슈(같은 장애 이슈가 있으면 댓글)와 Slack 공지를 만든다. Hook(PreToolUse)은 이슈 만들기 입력을 보고 `OPS` 가 아니면 거부, 민감 정보가 있으면 거부, `sev3` · `sev4` 면 승인 없이 등록, 그 밖(`sev1` · `sev2` · 심각도 없음 · 판단 불가)에는 승인을 묻는다. Jira 댓글 · Slack 보내기는 민감 정보만 검사하고 승인은 그대로 매번 받는다. Hook 의 판정은 단위 테스트로 고정한다(Jira · Slack 연결 불필요). 범위와 한계는 4장 Jira — `.claude/skills/incident-share/SKILL.md`, `.claude/hooks/incident-share-gate.py`, `.claude/settings.json`, `tests/hooks`. 근거: `docs/requirements/ticketing.md` "중요도에 따른 등록"
+- (Part 6 3장 추가) 주간 운영 리포트 계약. 리포트의 항목 여섯 개(SLO · 장애 · 배포 · 변경 · 용량 · 비용 · 보안) · 출처 · 집계 기간(지난주 월 ~ 일 KST) · 비교 기준(전 주) · 이상 기준 · 형식을 문서로 고정한다. 이 작업은 계약 문서까지다. 리포트를 만드는 Skill, 주 1회 정기 실행 작업, `aws ce get-cost-and-usage` 허용(`.claude/settings.json`)은 다음 작업이며 그때 4장에 권한을 적는다 — `docs/reports/CONTRACT.md`. 근거: `docs/requirements/weekly-report.md`
 
 제외 (별도 요구사항 필요)
 - 위 주문 실패 알람(burn-rate 3단계) 외의 알람 룰 · 기록(recording) 규칙 · 알람 등급 · 수신처 (알람 정책 회의 뒤 별도 작업). Alertmanager 는 설치만 하고 라우팅은 비워 둔다
@@ -152,6 +153,7 @@
 | Claude 의 Slack 사용 범위 (4장 Slack: 쓰기 `#ops-daily` 만, 보내기 · 읽기 매번 승인) | @TeddySB2 |
 | Claude 의 Jira 사용 범위 (4장 Jira: `OPS` 만, 조회 허용, 이슈 만들기 · 댓글 매번 승인) | @TeddySB2 |
 | SEV3 · SEV4 Jira 이슈의 승인 없는 등록 (4장 Jira 2-2: Hook 의 중요도 분기 · 거부 조건) | 기입 필요 (PR 에서 승인자가 채운다) |
+| 주간 운영 리포트 계약 (`docs/reports/CONTRACT.md`: 항목 · 출처 · 이상 기준과 9장의 구현에서 정한 값) | 기입 필요 (PR 에서 승인자가 채운다) |
 | 아침 점검 판정 기준 · 에스컬레이션 (Slack 멘션, GitHub Issue 생성 — 4장) | @TeddySB2 |
 | 아침 점검 정기 실행(Headless): 허용 도구 · 한도 · 시각, 실행 틀의 토큰 발급 (예외 — 4장) | @TeddySB2 |
 
@@ -287,6 +289,7 @@ span_metrics 메트릭 이름은 `traces_span_metrics_calls_total` · `traces_sp
 | Demo Collector exporter 변경, 내장 백엔드 끄기 | `gitops/values/otel-demo` (dev 값. prod 값은 건드리지 않는다) | GitOps |
 | 신호 검증 스크립트 · 알람 단위 테스트 · Hook 단위 테스트 | `tests/signals.sh` · `tests/alerts` · `tests/hooks` | 저장소 |
 | 장애 공유 Skill · 중요도 분기 Hook | `.claude/skills/incident-share` · `.claude/hooks/incident-share-gate.py` | 저장소. CODEOWNERS 승인 |
+| 주간 운영 리포트 계약 · 리포트 파일 | `docs/reports/CONTRACT.md` · `docs/reports/weekly` | 저장소 |
 | Grafana admin Secret | 클러스터 `observability/grafana-admin` | 사람 (예외, 4장) |
 
 구현 PR 의 검증(팀 규칙 완료 조건): YAML 파싱, 세 차트와 Demo 차트의 `helm template` 렌더링, `kubeconform`. Demo 렌더링 명령은 `gitops/CLAUDE.md` 의 것을 쓴다.

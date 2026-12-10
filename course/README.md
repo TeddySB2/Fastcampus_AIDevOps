@@ -444,4 +444,11 @@ git add docs/requirements && git commit -m "docs: EKS 비용 구조 · 배부 �
 | 클립 | 태그 | 상태 |
 | --- | --- | --- |
 | 4-1 | `p6-ch4-start` | 3장 완료(계약 · `/weekly-report` · 주간 작업) + 회의 메모 `docs/requirements/finops.md`. 비용 구조 문서 없음 |
-| 4-2 | `p6-ch4-2-start` | 4-1 결과: `docs/finops/cost-structure.md`. 절감 후보 표 없음 |
+| 4-2 | `p6-ch4-2-start` | 4-1 결과: `docs/finops/cost-structure.md` + 회의 메모 `docs/requirements/finops-tradeoff.md`. 절감 후보 표 없음 |
+
+**4-2 회의 메모** (4-1 을 내 fork 에서 마친 뒤)
+
+```bash
+git restore --source p6-ch4-2-start -- docs/requirements/finops-tradeoff.md
+git add docs/requirements && git commit -m "docs: 비용 절감 후보 · Trade-off 회의 메모" && git push origin part3
+```

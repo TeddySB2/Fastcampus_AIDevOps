@@ -345,7 +345,7 @@ Part 5 를 끝낸 저장소(`part3`)에서 그대로 이어 간다.
 
 | 무엇 | 왜 · 언제 | 클립 |
 | --- | --- | --- |
-| AWS Billing → **Cost Explorer 활성화**, 비용 할당 태그(`Project` · `Environment` · `expires`) **활성화** | 데이터가 쌓이는 데 최대 24시간. 태그는 활성화한 뒤의 비용에만 붙는다. **지금 켠다** | 4장 · 5장 |
+| AWS Billing → **Cost Explorer 활성화**, 비용 할당 태그(`Project` · `Environment` · `expires`) **활성화** | 데이터가 쌓이는 데 최대 24시간. 태그는 활성화한 뒤의 비용에 붙는다(그 전 기간은 관리 계정에서 백필 요청, 최대 12개월). **지금 켠다** | 4장 · 5장 |
 | Jira Cloud 무료 사이트 + 프로젝트 하나(키 `OPS`) | Slack · Jira 연동 실습 | 2장 |
 | (선택) 1장의 아침 점검 Headless 를 매일 돌려 둔다 | 한 번에 약 $0.8 이 든다. 돌리지 않아도 3장을 따라올 수 있다 | 3장 |
 
@@ -422,3 +422,26 @@ git add docs/requirements && git commit -m "docs: 주간 운영 리포트 회의
 | --- | --- | --- |
 | 3-1 | `p6-ch3-start` | 2장 완료(Jira 연결 · 장애 공유 Skill) + 회의 메모 `docs/requirements/weekly-report.md`. 리포트 계약 없음 |
 | 3-2 | `p6-ch3-2-start` | 3-1 결과: `docs/reports/CONTRACT.md`. 리포트 Skill · 정기 실행 작업 없음 |
+
+## 4장 준비 (EKS 비용 구조와 배부)
+
+**회의 메모와 시작 상태**
+
+```bash
+git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p6-*:refs/tags/p6-*'
+git switch part3 && git pull origin part3
+git restore --source p6-ch4-start -- docs/requirements/finops.md
+git add docs/requirements && git commit -m "docs: EKS 비용 구조 · 배부 기준 회의 메모" && git push origin part3
+```
+
+- 비용 할당 태그가 활성인지 먼저 본다. 비어 있으면 Billing 콘솔 → Cost allocation tags 에서 `Project` · `Environment` 를 활성화한다(최대 24시간).
+  ```bash
+  aws ce list-cost-allocation-tags --status Active --query 'CostAllocationTags[].TagKey' --output text
+  ```
+- 내 자격 증명에 `ce:GetCostAndUsage` · `ce:ListCostAllocationTags` 권한이 있어야 한다. 둘 다 읽기다. `get-cost-and-usage` 는 요청마다 과금된다(한 번에 0.01 USD).
+- 클러스터가 떠 있어야 requests 를 읽는다. 지난주 비용은 클러스터가 내려가 있어도 Cost Explorer 에 남는다.
+
+| 클립 | 태그 | 상태 |
+| --- | --- | --- |
+| 4-1 | `p6-ch4-start` | 3장 완료(계약 · `/weekly-report` · 주간 작업) + 회의 메모 `docs/requirements/finops.md`. 비용 구조 문서 없음 |
+| 4-2 | `p6-ch4-2-start` | 4-1 결과: `docs/finops/cost-structure.md`. 절감 후보 표 없음 |

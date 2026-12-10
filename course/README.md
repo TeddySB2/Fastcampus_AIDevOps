@@ -452,3 +452,23 @@ git add docs/requirements && git commit -m "docs: EKS 비용 구조 · 배부 �
 git restore --source p6-ch4-2-start -- docs/requirements/finops-tradeoff.md
 git add docs/requirements && git commit -m "docs: 비용 절감 후보 · Trade-off 회의 메모" && git push origin part3
 ```
+
+## 5장 준비 (FinOps Agent · 개선 PR)
+
+**회의 메모와 시작 상태**
+
+```bash
+git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p6-*:refs/tags/p6-*'
+git switch part3 && git pull origin part3
+git restore --source p6-ch5-start -- docs/requirements/finops-agent.md
+git add docs/requirements && git commit -m "docs: FinOps Agent 회의 메모" && git push origin part3
+```
+
+- 4-2 후보 표(`docs/finops/candidates.md`)의 "사람이 정할 칸" 을 내가 먼저 채운다. 강의에서는 후보 2(m6i.xlarge → m6i.large)와 7(컨트롤 플레인 로그 줄이기)을 `5장에서 한다` 로 정했다. 다른 후보를 고르면 리포트와 PR 도 그 후보로 나온다.
+- 5-2 의 `terraform apply` 는 내가 직접 한다. 노드 그룹이 교체되면 관측 데이터(emptyDir)가 사라지고, 교체 중 몇 분간 Demo 가 끊길 수 있다.
+- 절감 효과는 **적용한 다음 날** Cost Explorer 로 본다(하루 늦게 반영, 일 단위는 UTC). 5-2 는 적용한 날과 다음 날 두 번에 나눠 진행한다.
+
+| 클립 | 태그 | 상태 |
+| --- | --- | --- |
+| 5-1 | `p6-ch5-start` | 4장 완료(비용 구조 · 후보 표, 결정 칸 채움) + 회의 메모 `docs/requirements/finops-agent.md`. FinOps Agent · 절감 리포트 없음 |
+| 5-2 | `p6-ch5-2-start` | 5-1 결과: `.claude/agents/finops.md` · `docs/finops/reports/<날짜>-savings.md`. 개선 PR 없음 |

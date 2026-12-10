@@ -5,6 +5,7 @@
 #   ./scripts/headless/run.sh daily-health            # dry-run (기본): 무엇을 할지만 보인다. Claude 를 부르지 않는다
 #   ./scripts/headless/run.sh daily-health --run      # 실제 실행
 #   ./scripts/headless/run.sh daily-health --run --force   # 오늘 결과가 있어도 다시 돌려 같은 파일을 덮어쓴다
+#   ./scripts/headless/run.sh weekly-report --run     # 주 단위 작업: 결과의 키가 날짜가 아니라 지난주의 ISO 주차다
 #
 # 종료 코드
 #    0  정상 (dry-run 포함)
@@ -13,11 +14,12 @@
 #   30  실행 실패 (시간 · 턴 · 비용 초과, 조회 실패, 판정 줄 없음, Claude 오류)
 #   64  사용법 오류
 #   75  이미 돌고 있음 (잠금)
-#  같은 날 다시 돌려 건너뛴 경우에는 이미 있는 결과 파일의 판정대로 0 또는 10 을 낸다.
+#  같은 날(주 단위 작업은 같은 주) 다시 돌려 건너뛴 경우에는 이미 있는 결과 파일의 판정대로 0 또는 10 을 낸다.
 #
 # 이 틀이 하는 일 (Claude 가 아니라 셸이 한다)
 #   - kubectl context · 클러스터 연결 확인
 #   - Grafana port-forward (전용 포트) 열기 · 닫기
+#   - 작업이 정한 수집 스크립트 실행 (JOB_COLLECT_SCRIPT. 토큰을 발급하기 전에 한 번만 돌리고 출력을 프롬프트에 붙인다)
 #   - Grafana Viewer 토큰 발급 (scripts/grafana-sa-token.sh, 스펙 4장 예외). 토큰은 이 프로세스의 변수로만 두고
 #     파일 · 로그 · 감사 로그에 남기지 않는다
 #   - 잠금 · 멱등 · 시간 제한 · 재시도 · 결과 파일 · 감사 로그 · 맥 알림
@@ -35,7 +37,7 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$REPO" || exit "$EX_USAGE"
 HERE="scripts/headless"
 
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
 
 JOB=""; MODE="dry-run"; FORCE=0
 for arg in "$@"; do
@@ -62,10 +64,38 @@ TOKEN_SCRIPT="${HEADLESS_TOKEN_SCRIPT:-$REPO/scripts/grafana-sa-token.sh}"
 GRAFANA_LOCAL="http://localhost:$PORT"
 TOKEN_TTL=$((JOB_TIMEOUT_SEC + 300))
 
-DATE=$(TZ=Asia/Seoul date +%F)                  # 결과 파일의 키 (KST 날짜)
+# 작업 정의가 주지 않은 값의 기본 (아침 점검의 값이다)
+JOB_PERIOD="${JOB_PERIOD:-day}"                 # day: 키 = 오늘 날짜. week: 키 = 지난주의 ISO 주차
+JOB_TITLE="${JOB_TITLE:-아침 점검}"             # 알림 제목
+JOB_COLLECT_SCRIPT="${JOB_COLLECT_SCRIPT:-}"    # 틀이 Claude 보다 먼저 돌리는 수집 스크립트 (없으면 건너뛴다)
+JOB_DONE_FILE="${JOB_DONE_FILE:-}"              # 이 파일(%KEY% 를 키로 바꾼다)이 저장소에 있으면 이미 끝난 일로 본다
+declare -p JOB_VERDICTS_OK >/dev/null 2>&1       || JOB_VERDICTS_OK=("정상")
+declare -p JOB_VERDICTS_ESCALATE >/dev/null 2>&1 || JOB_VERDICTS_ESCALATE=("확인 필요" "즉시 대응")
+declare -p JOB_PREFLIGHT_BINS >/dev/null 2>&1    || JOB_PREFLIGHT_BINS=()
+
+DATE=$(TZ=Asia/Seoul date +%F)                  # 오늘 (KST 날짜)
 RUN_ID="$(TZ=Asia/Seoul date +%Y%m%dT%H%M%S)-$$"
-RESULT="$OUT/$JOB/$DATE.md"
-FAILED_LOG="$OUT/$JOB/$DATE.failed.log"
+KEY="$DATE"; WEEK_S=""; WEEK_E=""; WEEK_SP=""; WEEK_PREV=""
+case "$JOB_PERIOD" in
+  day) ;;
+  week)
+    # 지난주 월요일(S) · 이번 주 월요일(E) · 그 전 주 월요일(S') 과 두 주의 ISO 주차. 모두 KST 날짜.
+    read -r KEY WEEK_S WEEK_E WEEK_SP WEEK_PREV < <(python3 - "$DATE" <<'PY'
+import sys, datetime as dt
+today = dt.date.fromisoformat(sys.argv[1])
+e = today - dt.timedelta(days=today.weekday())
+s, sp = e - dt.timedelta(days=7), e - dt.timedelta(days=14)
+name = lambda d: "%d-W%02d" % d.isocalendar()[:2]
+print(name(s), s, e, sp, name(sp))
+PY
+    )
+    [[ "$KEY" =~ ^[0-9]{4}-W[0-9]{2}$ && -n "$WEEK_PREV" ]] || { echo "주차를 계산하지 못했다 (python3 확인)" >&2; exit "$EX_USAGE"; }
+    ;;
+  *) echo "JOB_PERIOD 는 day 또는 week 다: '$JOB_PERIOD'" >&2; exit "$EX_USAGE" ;;
+esac
+RESULT="$OUT/$JOB/$KEY.md"                      # 결과 파일의 키: 날짜 또는 주차
+FAILED_LOG="$OUT/$JOB/$KEY.failed.log"
+DONE_FILE="${JOB_DONE_FILE//%KEY%/$KEY}"
 AUDIT="$OUT/audit.log"
 LOCK="$OUT/locks/$JOB.lock"
 
@@ -89,12 +119,12 @@ if [[ "$MODE" == "dry-run" ]]; then
 [dry-run] 아무것도 실행하지 않았다. 실제 실행은 --run 을 붙인다.
 
 작업        $JOB — $JOB_DESC
-날짜 (KST)  $DATE
+날짜 (KST)  $DATE$( [[ "$JOB_PERIOD" == week ]] && printf '\n대상 주     %s  (%s 00:00 ~ %s 00:00 KST, 비교 %s 부터)' "$KEY" "$WEEK_S" "$WEEK_E" "$WEEK_SP" )
 
 1. 잠금         $LOCK  (이미 돌고 있으면 종료 코드 $EX_LOCKED)
-2. 멱등         $RESULT 가 있으면 건너뛴다 (--force 로 덮어쓰기)$( [[ -f "$RESULT" ]] && echo "  ← 오늘 결과가 이미 있다" )
+2. 멱등         $RESULT 가 있으면 건너뛴다 (--force 로 덮어쓰기)$( [[ -f "$RESULT" ]] && echo "  ← 결과가 이미 있다" )$( [[ -n "$DONE_FILE" ]] && printf '\n                %s 가 있으면 건너뛴다 (--force 로도 돌리지 않는다)%s' "$DONE_FILE" "$( [[ -f "$DONE_FILE" ]] && echo "  ← 이미 있다" )" )
 3. 사전 확인    kubectl config current-context 에 '$JOB_KUBE_CONTEXT_MATCH' 포함
-                kubectl get ns observability
+                kubectl get ns observability$( [[ ${#JOB_PREFLIGHT_BINS[@]} -gt 0 ]] && printf '\n                PATH 에 %s' "${JOB_PREFLIGHT_BINS[*]}" )$( [[ -n "$JOB_COLLECT_SCRIPT" ]] && printf '\n   수집         %s  (틀이 실행한다. 토큰 발급 전, 한 번. 출력을 프롬프트에 붙인다)' "$JOB_COLLECT_SCRIPT" )
 4. 준비         kubectl -n observability port-forward svc/kube-prometheus-stack-grafana $PORT:80
                 $TOKEN_SCRIPT  (Viewer 토큰, 만료 ${TOKEN_TTL}초, 이 프로세스의 변수로만)
 5. Claude 실행  (프롬프트는 stdin: ${JOB_PROMPT_FILES[*]})
@@ -108,7 +138,7 @@ $(printf '                - %s\n' "${JOB_ALLOWED_TOOLS[@]}")
 6. 출력         결과      $RESULT
                 실패 기록 $FAILED_LOG
                 감사 로그 $AUDIT
-7. 알림         판정이 정상이 아니거나 실패하면 맥 알림
+7. 알림         판정이 ${JOB_VERDICTS_OK[*]}이 아니거나 실패하면 맥 알림
 
 종료 코드    $EX_OK 정상 · $EX_ESCALATE 확인 필요 이상 · $EX_PREFLIGHT 사전 확인 실패 · $EX_FAILED 실행 실패 · $EX_LOCKED 이미 돌고 있음
 EOF
@@ -195,27 +225,35 @@ if ! acquire_lock; then
 fi
 LOCK_HELD=1
 
-# 2. 멱등 — 오늘 결과가 있으면 다시 돌리지 않는다
+in_list() { local x="$1"; shift; local y; for y in "$@"; do [[ "$x" == "$y" ]] && return 0; done; return 1; }
+
+# 2. 멱등 — 이 키(오늘 · 지난주)의 결과가 있으면 다시 돌리지 않는다
+if [[ -n "$DONE_FILE" && -f "$DONE_FILE" ]]; then
+  audit "event=end result=skipped reason=\"done file exists\" exit=$EX_OK file=$DONE_FILE"
+  ENDED=1
+  echo "[$JOB] $KEY 는 이미 저장소에 있다: $DONE_FILE. 돌리지 않는다 (지난 결과를 덮어쓰지 않는다)" >&2
+  exit "$EX_OK"
+fi
 if [[ -f "$RESULT" && "$FORCE" == 0 ]]; then
   v=$(verdict_of "$RESULT"); code=$EX_OK
-  [[ "$v" == "정상" ]] || code=$EX_ESCALATE
+  in_list "$v" "${JOB_VERDICTS_OK[@]}" || code=$EX_ESCALATE
   audit "event=end result=skipped reason=\"exists, verdict=$v\" exit=$code file=$RESULT"
   ENDED=1
-  echo "[$JOB] 오늘($DATE) 결과가 이미 있다: $RESULT (판정: $v). 다시 돌리려면 --force" >&2
+  echo "[$JOB] $KEY 결과가 이미 있다: $RESULT (판정: $v). 다시 돌리려면 --force" >&2
   exit "$code"
 fi
 
 STARTED=1
-audit "event=start mode=run force=$FORCE limits=\"${JOB_TIMEOUT_SEC}s/${JOB_MAX_TURNS}turns/\$${JOB_MAX_BUDGET_USD}\" tools=\"$(IFS=,; echo "${JOB_ALLOWED_TOOLS[*]}")\" prompt=\"${JOB_PROMPT_FILES[*]}\""
+audit "event=start mode=run key=$KEY force=$FORCE limits=\"${JOB_TIMEOUT_SEC}s/${JOB_MAX_TURNS}turns/\$${JOB_MAX_BUDGET_USD}\" tools=\"$(IFS=,; echo "${JOB_ALLOWED_TOOLS[*]}")\" prompt=\"${JOB_PROMPT_FILES[*]}\""
 
 # 3. 사전 확인 — 실패하면 Claude 를 부르지 않는다. 재시도하지 않는다
 preflight_fail() { finish preflight_failed "$EX_PREFLIGHT" "$1" "Headless $JOB: 사전 확인 실패"; }
 
-for bin in kubectl python3 curl uvx; do
+for bin in kubectl python3 curl uvx ${JOB_PREFLIGHT_BINS[@]+"${JOB_PREFLIGHT_BINS[@]}"}; do
   command -v "$bin" >/dev/null 2>&1 || preflight_fail "$bin 이 PATH 에 없다"
 done
 [[ -n "$CLAUDE_BIN" && -x "$CLAUDE_BIN" ]] || preflight_fail "claude 실행 파일을 찾지 못했다"
-for f in "${JOB_PROMPT_FILES[@]}" "$HERE/settings.json" "$HERE/mcp.json"; do
+for f in "${JOB_PROMPT_FILES[@]}" "$HERE/settings.json" "$HERE/mcp.json" ${JOB_COLLECT_SCRIPT:+"$JOB_COLLECT_SCRIPT"}; do
   [[ -f "$f" ]] || preflight_fail "파일이 없다: $f"
 done
 
@@ -224,6 +262,18 @@ CTX=$(kubectl config current-context 2>/dev/null || true)
   || preflight_fail "kubectl context 가 '$JOB_KUBE_CONTEXT_MATCH' 가 아니다 (지금: '${CTX:-없음}')"
 kubectl get ns observability -o name --request-timeout=15s >/dev/null 2>"$TMP/kube.err" \
   || preflight_fail "클러스터에 닿지 못했다 (AWS 자격 증명 · kubeconfig 확인): $(tail -1 "$TMP/kube.err" | cut -c1-200)"
+
+# 3-1. 수집 — 작업이 정한 스크립트를 틀이 돌린다 (Claude 가 아니다). 토큰을 발급하기 전에, 한 번만.
+#      스크립트는 조회에 실패한 칸을 "확인 필요" 로 적고 0 으로 끝난다. 0 이 아니면 스크립트 자체가 깨진 것이다.
+COLLECTED=""
+if [[ -n "$JOB_COLLECT_SCRIPT" ]]; then
+  HEADLESS_KEY="$KEY" HEADLESS_S="$WEEK_S" HEADLESS_E="$WEEK_E" HEADLESS_SP="$WEEK_SP" HEADLESS_PREV_KEY="$WEEK_PREV" \
+    /bin/bash "$JOB_COLLECT_SCRIPT" >"$TMP/collected.md" 2>"$TMP/collect.err" \
+    || preflight_fail "수집 스크립트가 실패했다 ($JOB_COLLECT_SCRIPT): $(tail -1 "$TMP/collect.err" | cut -c1-200)"
+  [[ -s "$TMP/collected.md" ]] || preflight_fail "수집 스크립트의 출력이 비었다 ($JOB_COLLECT_SCRIPT)"
+  COLLECTED="$TMP/collected.md"
+  audit "event=collect script=$JOB_COLLECT_SCRIPT bytes=$(wc -c <"$COLLECTED" | tr -d ' ') need_check=$(grep -c '확인 필요' "$COLLECTED" || true)"
+fi
 
 # 4. 준비 — port-forward 와 토큰. 반환: 0 성공, 1 일시적(재시도 가능), 2 재시도하지 않음
 PREP_REASON=""
@@ -263,6 +313,13 @@ run_claude() {
     printf '\n\n<<<<< 실행 틀이 준 값 >>>>>\n\n'
     printf -- '- 오늘 날짜: %s (KST)\n- 실행 시각: %s\n- kubectl context: %s (실행 틀이 확인함)\n- 실행 ID: %s\n' \
       "$DATE" "$(now_iso)" "$CTX" "$RUN_ID"
+    if [[ "$JOB_PERIOD" == week ]]; then
+      printf -- '- 대상 주: %s\n- S (집계 시작): %s 00:00 KST\n- E (집계 끝): %s 00:00 KST\n- S\x27 (전 주 시작): %s 00:00 KST\n- 전 주 이름: %s\n' \
+        "$KEY" "$WEEK_S" "$WEEK_E" "$WEEK_SP" "$WEEK_PREV"
+    fi
+    if [[ -n "$COLLECTED" ]]; then
+      printf '\n\n<<<<< 실행 틀이 수집한 자료 (%s) >>>>>\n\n' "$JOB_COLLECT_SCRIPT"; cat "$COLLECTED"
+    fi
   } >"$TMP/prompt.md"
 
   rm -f "$TMP/timeout" "$TMP/out.json" "$TMP/err.log" "$TMP/result.md"
@@ -337,18 +394,22 @@ PY
 
   # 마지막 빈 줄 아닌 줄이 판정 줄이어야 한다
   VERDICT=$(grep -v '^[[:space:]]*$' "$TMP/result.md" | tail -1 | sed -n 's/^HEADLESS_VERDICT: //p' | sed 's/[[:space:]]*$//')
-  case "$VERDICT" in
-    "정상")       CLASS=ok;        REASON="판정: 정상" ;;
-    "확인 필요")  CLASS=escalate;  REASON="판정: 확인 필요" ;;
-    "즉시 대응")  CLASS=escalate;  REASON="판정: 즉시 대응" ;;
-    "조회 실패")  CLASS=transient; REASON="판정: 조회 실패 (Grafana 조회가 전부 실패)" ;;
-    *)            CLASS=failed;    REASON="판정 줄(HEADLESS_VERDICT)이 없다. 결과를 믿을 수 없다"; VERDICT="" ;;
-  esac
+  if [[ -z "$VERDICT" ]]; then
+    CLASS=failed; REASON="판정 줄(HEADLESS_VERDICT)이 없다. 결과를 믿을 수 없다"
+  elif in_list "$VERDICT" "${JOB_VERDICTS_OK[@]}"; then
+    CLASS=ok; REASON="판정: $VERDICT"
+  elif in_list "$VERDICT" "${JOB_VERDICTS_ESCALATE[@]}"; then
+    CLASS=escalate; REASON="판정: $VERDICT"
+  elif [[ "$VERDICT" == "조회 실패" ]]; then
+    CLASS=transient; REASON="판정: 조회 실패 (Grafana 조회가 전부 실패)"
+  else
+    CLASS=failed; REASON="판정 줄(HEADLESS_VERDICT)의 값이 이 작업의 것이 아니다. 결과를 믿을 수 없다"; VERDICT=""
+  fi
 }
 
 write_failed_log() {
   {
-    echo "# $JOB $DATE 실패 기록 — run=$RUN_ID attempt=$ATTEMPT $(now_iso)"
+    echo "# $JOB $KEY 실패 기록 — run=$RUN_ID attempt=$ATTEMPT $(now_iso)"
     echo "# 사유: $REASON"
     echo
     echo "## Claude 의 답 (있으면)"
@@ -392,7 +453,7 @@ case "$CLASS" in
     if [[ "$CLASS" == ok ]]; then
       finish ok "$EX_OK" "$REASON"
     else
-      finish escalate "$EX_ESCALATE" "$REASON" "아침 점검 $DATE: $VERDICT"
+      finish escalate "$EX_ESCALATE" "$REASON" "$JOB_TITLE $KEY: $VERDICT"
     fi
     ;;
   *)

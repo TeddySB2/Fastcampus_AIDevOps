@@ -4,7 +4,7 @@
 > 리포트의 **항목 · 출처 · 집계 기간 · 비교 기준 · 형식**을 고정한다. Claude 는 이 계약대로만 만든다. **계약에 없는 것은 쓰지 않는다.**
 > 리포트를 만드는 Skill 과 정기 실행 작업은 이 문서를 그때 읽어서 쓴다(쿼리 · 기준을 베껴 두지 않는다). 계약을 바꿀 때는 PR 로 한다.
 > 회의에서 정한 것과 이 문서를 쓰면서 정한 것을 가른다. 뒤쪽은 9장에 모았고 승인자가 PR 에서 확인한다.
-> 명령 · 쿼리 가운데 실행해 보지 못한 것은 9장 끝에 "미검증" 으로 적었다.
+> 명령 · 쿼리 가운데 실행해 보지 못한 것은 9장 끝에 "미검증" 으로 적었다. 리포트는 `/weekly-report`(`.claude/skills/weekly-report/SKILL.md`)로 만든다.
 
 ## 1. 독자 · 주기 · 이름
 
@@ -108,7 +108,7 @@
 | 수치 | 명령 | 읽는 법 |
 | --- | --- | --- |
 | merge 된 PR 수와 목록 | `gh pr list --state merged --base <배포 브랜치> --search "merged:<S>..<E − 1초>" --limit 200 --json number,title,mergedAt,headRefName,url` | 번호 · 제목 · merge 시각(KST) · URL. 200건이면 "200건 이상(조회 한도)" |
-| 배포 횟수 (앱별) | `argocd app history <앱>` — 앱 목록은 `argocd app list`. 실패하면 `kubectl get applications.argoproj.io -n argocd -o json` 의 `.status.history[].deployedAt` | `deployedAt` 이 집계 기간 안인 줄의 수. 실행 전에 `kubectl config current-context` 가 스펙의 클러스터인지 확인한다 |
+| 배포 횟수 (앱별) | `argocd app history <앱>` — 앱 목록은 `argocd app list`. 같은 ID 의 줄이 두 번 나오면 한 번으로 센다. 실패하면 `kubectl get applications.argoproj.io -n argocd -o json` 의 `.status.history[].deployedAt` | `deployedAt` 이 집계 기간 안인 줄의 수. 실행 전에 `kubectl config current-context` 가 스펙의 클러스터인지 확인한다 |
 | 되돌린 변경 | 위 PR 목록에서 제목이 `Revert` 로 시작하거나 브랜치가 `revert` 로 시작하는 것 | 번호 · 제목 · URL. 무엇을 되돌렸는지는 제목에 적힌 PR 번호까지만 |
 
 - Argo CD 는 앱마다 이력을 **최근 10건**만 남긴다(`revisionHistoryLimit` 기본값). 가장 오래된 줄이 집계 기간 안이면 그 앱은 `N건 이상(이력 한도)` 이다.
@@ -290,7 +290,10 @@ aws ce get-cost-and-usage --time-period Start=<S' 의 날짜>,End=<E 의 날짜>
 - `aws` 명령은 `aws ce get-cost-and-usage` 하나만 더해진다. 그 밖의 `aws` 명령은 지금 규칙 그대로다.
 - 결과는 파일 `docs/reports/weekly/<YYYY-Www>.md` 로 남기고 PR 로 올린다. 리뷰 · merge 는 사람이 한다.
 - 같은 주의 파일이 이미 있으면 덮어쓰지 않고 멈춰서 알린다. merge 된 리포트의 정정은 새 PR 로 하고, 파일 끝에 `정정 <날짜>` 절을 덧붙여 무엇이 왜 바뀌었는지 적는다(지난 수치를 말없이 고치지 않는다).
-- 정기 실행(월요일 08:30, `scripts/headless/` 의 작업 하나)은 **파일을 만드는 데까지**(L1)다. 가드레일은 `docs/requirements/automation.md` 를 따른다. PR · Slack 공유는 사람이 한다.
+- 정기 실행(월요일 08:30, `scripts/headless/run.sh weekly-report --run`)은 **파일을 만드는 데까지**(L1)다. 가드레일은 `docs/requirements/automation.md` 를 따른다. PR · Slack 공유는 사람이 한다.
+  - 파일은 `.headless/weekly-report/<YYYY-Www>.md`(Git 에 올리지 않는 곳)에 남는다. 사람이 읽고 `docs/reports/weekly/` 로 옮겨 PR 을 올린다(`scripts/headless/README.md`).
+  - 정기 실행에서 다른 것: Jira 는 조회하지 않아 Jira 칸이 `확인 필요` 다. 배포 횟수는 `argocd` CLI 대신 4-3 의 kubectl 조회로 센다. AWS 계정 대조는 "사람 확인 안 됨" 이다. 그 밖의 항목 · 쿼리 · 기준 · 양식은 같다.
+  - 같은 주의 `docs/reports/weekly/<YYYY-Www>.md` 가 저장소에 있으면 돌지 않는다.
 
 ## 8. 하지 않는 것
 
@@ -327,11 +330,16 @@ aws ce get-cost-and-usage --time-period Start=<S' 의 날짜>,End=<E 의 날짜>
 - `argocd app history otel-demo-dev` 가 동작한다. `kubectl get applications.argoproj.io -n argocd` 의 `.status.history` 로도 같은 값이 나온다. `revisionHistoryLimit` 은 여섯 앱 모두 지정하지 않았다(기본값).
 - `gh issue list --state open` → 0건.
 
-미검증 (Skill 을 만드는 PR 에서 실행해 확인하고 이 문서를 고친다)
-- 4-1 · 4-4 의 Prometheus 쿼리: 2026-12-08 에 Grafana 토큰이 만료돼 실행하지 못했다. 메트릭 이름과 셀렉터는 `specs/observability.md` 9장과 `/daily-health` 에서 확인된 것을 썼고, `[7d:5m]` 형태의 측정 시간 식과 평가 시각 `E` 의 조회는 실행해 보지 못했다.
-- 4-5 의 `aws ce get-cost-and-usage`: 실행하지 않았다(권한 규칙에 아직 없고 요청마다 과금된다). 응답의 `Estimated` · `Unit` 필드 이름은 **가정**이다.
-- 4-6 의 `Total: N (HIGH: x, CRITICAL: y)` 줄: Trivy 의 기본 출력으로 알고 있으나, 이 저장소의 로그는 취약점 0건인 실행만 확인해 그 줄을 보지 못했다 — **가정**.
-- Jira JQL 의 `labels in (…)`: 실행하지 않았다.
+확인한 것 (2026-12-09, 읽기 전용 — Skill 을 만들면서)
+- 4-1 · 4-4 의 Prometheus 쿼리를 `endTime: now` 로 실행해 식이 동작함을 확인했다(19:36 KST): 측정 시간 식 → 48.58시간, 측정 구간 시작 식 → 유닉스 초, 가용성 식, 노드 CPU · 메모리의 `avg_over_time` · `max_over_time`, HPA 비율(`otel-demo-dev/frontend` 0.25), 용량의 측정 시간 식.
+- 같은 식을 평가 시각 `E`(2026-12-07 00:00 KST)로 실행하면 빈 결과다. 만든 시각이 `E` 보다 약 2일 이상 뒤면 집계 기간의 데이터가 보존 밖이라 SLO · 용량은 `데이터 없음` 이 된다. 월요일 08:30 에 만들면 7일 중 약 40시간이 남는다.
+- 4-5 의 `aws ce get-cost-and-usage` 를 한 번 실행했다(2026-11-23 ~ 2026-12-07). 응답에 `ResultsByTime[].Estimated` · `Groups[].Keys` · `Metrics.UnblendedCost.Amount` · `Unit` 이 있다. 14일이 한 응답에 들어왔고(`NextPageToken` 없음) 지난주 7일 가운데 6일이 `Estimated` 였다. 서비스 목록에 `Tax` 가 한 줄로 나온다(그대로 옮긴다).
+- 4-2 의 JQL 두 개가 동작한다. `OPS` 에는 장애가 아닌 이슈도 열려 있어 `incident-` 라벨로 걸러야 한다.
+- `argocd app history otel-demo-dev` 가 같은 ID 의 줄을 두 번 낸다. ID 로 중복을 없앤 뒤 센다.
+
+미검증
+- 4-6 의 `Total: N (HIGH: x, CRITICAL: y)` 줄: Trivy 의 기본 출력으로 알고 있으나, 이 저장소의 로그는 취약점 0건인 실행만 확인해 그 줄을 보지 못했다 — **가정**. 취약점이 있는 실행이 처음 나오면 그 로그로 확인하고 이 문서를 고친다.
+- 평가 시각 `E` 로 조회해 **값이 나오는** 경우: 2026-12-09 에는 W49 가 이미 보존 밖이라 보지 못했다. 다음 월요일 리포트에서 처음 확인된다.
 
 ## 10. 미정 (회의 메모 그대로)
 

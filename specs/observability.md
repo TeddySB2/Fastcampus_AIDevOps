@@ -62,6 +62,8 @@
 - (Part 6 2-1 추가) Claude 의 Jira 연결(Atlassian Rovo MCP, `.mcp.json` 의 `atlassian`, OAuth 로 연결한 사람의 권한). 프로젝트 `OPS` 하나만 쓴다. 조회는 허용, 이슈 만들기 · 댓글은 호출마다 사람 승인, 수정 · 상태 변경 · 담당자 지정 · 삭제 · 링크와 Confluence 는 금지(4장). Slack 공지와 Jira 이슈를 같은 사실로 만드는 템플릿을 둔다. 장애 공유 Skill 과 중요도 분기 Hook 은 다음 작업(2-2)이다 — `.mcp.json`, `.claude/settings.json`, `CLAUDE.md`, `docs/templates/incident-share.md`. 근거: `docs/requirements/ticketing.md`
 - (Part 6 2-2 추가) 장애 공유 Skill(`/incident-share`)과 중요도 분기 Hook. Skill 은 템플릿(`docs/templates/incident-share.md`)의 사실 표 하나에서 Jira 이슈(같은 장애 이슈가 있으면 댓글)와 Slack 공지를 만든다. Hook(PreToolUse)은 이슈 만들기 입력을 보고 `OPS` 가 아니면 거부, 민감 정보가 있으면 거부, `sev3` · `sev4` 면 승인 없이 등록, 그 밖(`sev1` · `sev2` · 심각도 없음 · 판단 불가)에는 승인을 묻는다. Jira 댓글 · Slack 보내기는 민감 정보만 검사하고 승인은 그대로 매번 받는다. Hook 의 판정은 단위 테스트로 고정한다(Jira · Slack 연결 불필요). 범위와 한계는 4장 Jira — `.claude/skills/incident-share/SKILL.md`, `.claude/hooks/incident-share-gate.py`, `.claude/settings.json`, `tests/hooks`. 근거: `docs/requirements/ticketing.md` "중요도에 따른 등록"
 - (Part 6 3장 추가) 주간 운영 리포트 계약. 리포트의 항목 여섯 개(SLO · 장애 · 배포 · 변경 · 용량 · 비용 · 보안) · 출처 · 집계 기간(지난주 월 ~ 일 KST) · 비교 기준(전 주) · 이상 기준 · 형식을 문서로 고정한다. 이 작업은 계약 문서까지다. 리포트를 만드는 Skill, 주 1회 정기 실행 작업, `aws ce get-cost-and-usage` 허용(`.claude/settings.json`)은 다음 작업이며 그때 4장에 권한을 적는다 — `docs/reports/CONTRACT.md`. 근거: `docs/requirements/weekly-report.md`
+- (Part 6 3장 추가) 주간 운영 리포트 Skill(`/weekly-report`). 계약을 그때 읽어 여섯 항목을 읽기 전용으로 조회 · 판정하고 리포트 파일(`docs/reports/weekly/<YYYY-Www>.md`)을 만들어 PR 로 올린다. 쿼리 · 기준 · 양식은 계약에만 두고 Skill 에는 실행 순서만 둔다. 비용 조회 `aws ce get-cost-and-usage` 를 허용한다(4장). 주 1회 정기 실행 작업은 다음 작업이다 — `.claude/skills/weekly-report/SKILL.md`, `.claude/settings.json`
+- (Part 6 3장 추가) 주간 운영 리포트의 정기 실행(Headless). 아침 점검의 실행 틀(`scripts/headless/run.sh`)에 작업 하나를 더한다. 당번의 맥에서 launchd 가 매주 월요일 08:30 에 `scripts/headless/run.sh weekly-report --run` 을 돌려 지난주(월 ~ 일 KST)의 리포트를 `.headless/weekly-report/<YYYY-Www>.md` 로 남긴다. 파일까지다(L1). PR · Slack 공유는 사람이 한다. 틀은 주 단위 키(ISO 주차) · 작업별 판정 값 · 수집 스크립트를 받게 고쳤고 아침 점검의 동작은 그대로다. 가드레일은 아침 점검과 같다(`docs/requirements/automation.md`). 허용 범위는 4장 Headless — `scripts/headless`
 
 제외 (별도 요구사항 필요)
 - 위 주문 실패 알람(burn-rate 3단계) 외의 알람 룰 · 기록(recording) 규칙 · 알람 등급 · 수신처 (알람 정책 회의 뒤 별도 작업). Alertmanager 는 설치만 하고 라우팅은 비워 둔다
@@ -123,9 +125,11 @@
 
   설정의 `ask` 규칙은 Hook 의 허용보다 우선하므로 `createJiraIssue` 는 `ask` 에서 뺐다. Hook 이 실패하면(예외 · 실행 불가 · 시간 초과) 규칙에 없는 도구의 기본 동작(승인)으로 떨어진다. 민감 정보 검사는 형태로 찾는다(토큰 접두사 · 이메일 · Luhn 을 통과하는 13 ~ 19자리 · 12자리 계정 ID 등). 형태가 없는 Secret 값은 잡지 못하므로 Skill 의 확인(템플릿 4장)을 대신하지 않는다. **한계**: Hook 은 심각도를 IC 가 확정했는지, 같은 장애의 이슈가 이미 있는지, Slack 채널이 `#ops-daily` 인지 보지 못한다. 앞의 둘은 `/incident-share` 가, 채널은 승인 화면에서 사람이 지킨다. 권한 모드를 `bypassPermissions` · `dontAsk` 로 바꾸면 "승인" 칸은 묻지 않거나 거절로 바뀐다(기본 모드를 전제로 한다). 요청자가 정한 것은 `OPS` 가 아니면 거부 · 민감 정보 거부 · `sev3` · `sev4` 허용 · 그 밖 승인이다. 금지 필드 거부, 자동 등록에 템플릿 형식을 요구한 것, 댓글의 `commentId` · 프로젝트 거부, 민감 정보의 형태 목록, Hook 단위 테스트(`tests/hooks`)를 범위에 넣은 것은 구현에서 정한 값이며 승인자가 PR 에서 확인한다
 - GitHub Issue (5-3): Claude 는 아침 점검의 `확인 필요` 항목에 한해 이 저장소에 Issue 를 만든다(`gh issue create`, `.claude/settings.json` 의 `ask` 로 매번 승인). 만들기 전에 열린 Issue 를 조회해 같은 제목이 있으면 만들지 않는다. Issue 닫기 · 수정 · 댓글 · 라벨 · 담당자 지정은 하지 않는다. "Claude 는 읽기 전용으로 조회 · 분석 · PR 작성까지만" (이 장 첫 항목)에 더해지는 쓰기 경로다. 클러스터 · AWS 는 여전히 바꾸지 않는다. 승인자: @TeddySB2
+- 주간 리포트 (Part 6 3장): Claude 는 `/weekly-report` 로 리포트 파일 하나(`docs/reports/weekly/<YYYY-Www>.md`)를 만들어 PR 로 올린다. 조회는 전부 읽기다. AWS 는 `aws ce get-cost-and-usage` 한 명령만 허용한다(`.claude/settings.json` 의 `allow`. 읽기 전용이고 요청마다 과금된다 — 리포트 한 번에 한 번 호출). 그 출력을 나누려고 `jq` 도 허용한다(파일을 쓰지 않는 필터). 이 두 줄은 사람이 `.claude/settings.json` 에 넣었다(Claude 는 자기 권한 규칙을 고치지 않는다). 그 밖의 `aws` 명령은 규칙에 없어 지금처럼 승인을 묻는다. AWS 계정 대조는 사람이 한다(Claude 는 `aws sts get-caller-identity` 를 실행하지 않는다). 리포트를 이유로 Jira · GitHub Issue · 장애 기록 · 설정을 바꾸지 않는다. 요청자가 정한 것은 비용 조회의 읽기 허용과 "파일 → PR" 이다. `jq` 허용, `gh` 읽기 명령(`gh pr list` · `gh run list` · `gh run view` · `gh issue list`)을 allow 에 넣지 않고 승인을 묻게 둔 것은 구현에서 정한 값이며 승인자가 PR 에서 확인한다. 승인자: 기입 필요 (PR 에서 승인자가 채운다)
 - 아침 점검의 `즉시 대응` · `확인 필요` 는 점검 보고의 판정이며 알람 등급(6장 미정)이 아니다. PrometheusRule 에 `severity` 를 붙이거나 Alertmanager 수신처를 두지 않는다(3장 제외 그대로). 요청자가 정한 것은 주문 · 재시작 · HPA 의 기준과 두 에스컬레이션 경로다. 그 밖의 항목(NotReady · Pending · firing 알람 · Collector · Argo CD · 데이터 없음)을 `확인 필요` 로 둔 것은 구현에서 정한 값이며 승인자가 PR 에서 확인한다
 - **예외** (팀 규칙 1 · 2 번): 장애 주입(`scenarios/flag.sh paymentFailure …` 등)은 사람이 직접 실행한다. Claude 는 실행하지 않고, 주입 전후의 관측 데이터를 읽기 전용으로 조회해 원인을 좁힌다. 승인자: @TeddySB2
 - Headless (6-2): 정기 실행에서 Claude 에게 허용하는 것은 Grafana MCP 의 Prometheus 조회(`query_prometheus` · `list_prometheus_metric_names` · `list_prometheus_label_names` · `list_prometheus_label_values` · `list_datasources`)와 `kubectl get applications.argoproj.io -n argocd …` 한 형태뿐이다(`scripts/headless/jobs/daily-health.sh`, `scripts/headless/hooks/only-argocd-apps.sh`). 프로젝트 설정(`.claude/settings.json`)의 allow 는 읽지 않는다(`--restricted`). Slack · GitHub · 파일 쓰기 · `git` 은 쓰지 못한다. prod 는 정기 실행 대상이 아니다. 승인자: @TeddySB2
+- Headless — 주간 리포트 (Part 6 3장): 정기 실행에서 **Claude 에게** 허용하는 것은 Grafana MCP 의 Prometheus 조회 다섯 도구뿐이다(아침 점검과 같은 목록). 내장 도구는 하나도 주지 않는다(`--tools ""`. Bash · 파일 읽기 · 쓰기 없음) — `scripts/headless/jobs/weekly-report.sh`. Prometheus 가 아닌 조회는 **실행 틀(셸)** 이 Claude 를 부르기 전에, Grafana 토큰을 발급하기 전에 한 번 돌려 프롬프트에 붙인다(`scripts/headless/collect/weekly-report.sh`). 틀이 실행하는 것은 전부 읽기다: `gh pr list` · `gh run list` · `gh run view --log` · `gh issue list`, `kubectl get applications.argoproj.io -n argocd` · `kubectl describe nodes` · `kubectl top node`, `aws ce get-cost-and-usage`(실행마다 한 번, 요청마다 과금), `docs/incidents/` · 전 주 리포트 · `.github/workflows/ci.yaml` 읽기. Jira 는 조회하지 않는다(위 Jira "한계" 그대로). 결과는 `.headless/` 에만 쓰고 저장소의 `docs/reports/weekly/` 에는 쓰지 않는다. 같은 주의 리포트가 저장소에 이미 있으면 돌지 않는다. 한도는 아침 점검의 값(600초 · 40턴 · $2)을 임시로 쓴다 — 주간 리포트의 한도는 **기입 필요**(프롬프트가 아침 점검보다 크다. 첫 실제 실행의 턴 · 비용을 감사 로그에서 보고 정한다). 시각(월요일 08:30)은 요청자가 정했다. 수집을 Claude 가 아니라 틀에 둔 것, 틀이 실행하는 명령 목록, 임시 한도, 판정 줄의 값(`기준 안` → 종료 코드 0, `이상` · `판정 불가` → 10 과 알림)은 구현에서 정한 값이며 승인자가 PR 에서 확인한다. 승인자: 기입 필요 (PR 에서 승인자가 채운다)
 - **예외** (7장 "토큰은 사람이 발급" · 팀 규칙 6 번): Headless 실행 틀(`scripts/headless/run.sh`, 셸)은 사람이 없는 시각에 Grafana port-forward 를 열고 `scripts/grafana-sa-token.sh` 로 Viewer 토큰을 발급한다. 이 스크립트는 Secret `observability/grafana-admin` 을 읽는다. 읽는 것은 Claude 가 아니라 틀이고, 토큰은 틀의 변수와 Claude 프로세스의 환경 변수로만 Grafana MCP 에 전달한다(파일 · 로그 · 감사 로그에 남기지 않는다. 만료 15분). Claude 가 환경 변수를 읽지 못하게 Bash 를 위 한 형태로 막는다. 대화형 세션의 토큰은 지금처럼 사람이 발급한다. 승인자: @TeddySB2
 
 ## 5. 완료 증거
@@ -154,8 +158,10 @@
 | Claude 의 Jira 사용 범위 (4장 Jira: `OPS` 만, 조회 허용, 이슈 만들기 · 댓글 매번 승인) | @TeddySB2 |
 | SEV3 · SEV4 Jira 이슈의 승인 없는 등록 (4장 Jira 2-2: Hook 의 중요도 분기 · 거부 조건) | 기입 필요 (PR 에서 승인자가 채운다) |
 | 주간 운영 리포트 계약 (`docs/reports/CONTRACT.md`: 항목 · 출처 · 이상 기준과 9장의 구현에서 정한 값) | 기입 필요 (PR 에서 승인자가 채운다) |
+| 주간 리포트 Skill 의 권한 (4장 주간 리포트: `aws ce get-cost-and-usage` · `jq` 허용, 리포트 파일 PR) | 기입 필요 (PR 에서 승인자가 채운다) |
 | 아침 점검 판정 기준 · 에스컬레이션 (Slack 멘션, GitHub Issue 생성 — 4장) | @TeddySB2 |
 | 아침 점검 정기 실행(Headless): 허용 도구 · 한도 · 시각, 실행 틀의 토큰 발급 (예외 — 4장) | @TeddySB2 |
+| 주간 리포트 정기 실행(Headless): 틀이 실행하는 수집 명령 · Claude 의 허용 도구 · 한도 (4장 Headless — 주간 리포트) | 기입 필요 (PR 에서 승인자가 채운다) |
 
 ## 7. 먼저 답할 운영 질문
 
@@ -290,6 +296,8 @@ span_metrics 메트릭 이름은 `traces_span_metrics_calls_total` · `traces_sp
 | 신호 검증 스크립트 · 알람 단위 테스트 · Hook 단위 테스트 | `tests/signals.sh` · `tests/alerts` · `tests/hooks` | 저장소 |
 | 장애 공유 Skill · 중요도 분기 Hook | `.claude/skills/incident-share` · `.claude/hooks/incident-share-gate.py` | 저장소. CODEOWNERS 승인 |
 | 주간 운영 리포트 계약 · 리포트 파일 | `docs/reports/CONTRACT.md` · `docs/reports/weekly` | 저장소 |
+| 주간 운영 리포트 Skill | `.claude/skills/weekly-report` | 저장소. CODEOWNERS 승인 |
+| 주간 리포트 정기 실행 (작업 정의 · 프롬프트 · 수집 스크립트 · launchd 예시) | `scripts/headless` | 저장소 |
 | Grafana admin Secret | 클러스터 `observability/grafana-admin` | 사람 (예외, 4장) |
 
 구현 PR 의 검증(팀 규칙 완료 조건): YAML 파싱, 세 차트와 Demo 차트의 `helm template` 렌더링, `kubeconform`. Demo 렌더링 명령은 `gitops/CLAUDE.md` 의 것을 쓴다.

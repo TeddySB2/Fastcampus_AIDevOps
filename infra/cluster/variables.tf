@@ -96,7 +96,7 @@ variable "readonly_principal_arns" {
 variable "node_instance_types" {
   description = "매니지드 노드그룹 인스턴스 타입. 실측 사용량으로 조정한다"
   type        = list(string)
-  default     = ["m6i.xlarge"]
+  default     = ["m6i.large"]
 }
 
 variable "node_min_size" {
@@ -112,7 +112,7 @@ variable "node_min_size" {
 
 variable "node_desired_size" {
   type    = number
-  default = 2
+  default = 3
 }
 
 variable "node_max_size" {

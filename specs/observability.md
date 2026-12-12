@@ -26,7 +26,7 @@
 | --- | --- |
 | AWS 계정 | dev 전용 계정 (`specs/eks-demo.md` 와 같다. 계정 ID 는 저장소에 적지 않는다) |
 | 리전 | ap-northeast-2 |
-| 클러스터 | `ai-devops-lab-dev` (Kubernetes 1.36, m6i.xlarge 2대 · 최대 4대) |
+| 클러스터 | `ai-devops-lab-dev` (Kubernetes 1.36, m6i.large 3대 · 최대 4대) |
 | 네임스페이스 | 관측 스택: `observability` (신규, Argo CD 자동 Sync)<br>관측 대상: `otel-demo-dev` 만. `otel-demo-prod` 에는 관측 스택을 두지 않고 신호도 보내지 않는다 |
 | 관측 스택 | 메트릭 · 알람 · 대시보드: kube-prometheus-stack (Prometheus · Alertmanager · Grafana · kube-state-metrics)<br>로그: Loki, 트레이스: Tempo<br>수집: Demo 차트의 OTel Collector(daemonset, `otel-collector`)를 그대로 쓰고 exporter 만 바꾼다 |
 | 차트 출처 | kube-prometheus-stack: prometheus-community. Loki · Tempo: grafana-community. **버전은 구현 PR 에서 고정한다(스펙에 적지 않는다)** |
@@ -80,7 +80,7 @@
 ## 4. 제약과 승인
 
 - 모든 변경은 Git 브랜치 → PR → 사람 리뷰. Claude 는 읽기 전용으로 조회 · 분석 · PR 작성까지만 한다. 대시보드는 UI 에서 만든 것을 인정하지 않는다(Git 의 JSON/ConfigMap 만).
-- 자원: 노드를 늘리지 않는다(m6i.xlarge 2대 유지). Demo 내장 백엔드를 끈 만큼 안에서 해결한다. 구현 PR 에 관측 스택 전체의 requests/limits 합계와 노드 여유를 적는다.
+- 자원: 노드 비용을 늘리지 않는다(m6i.large 3대 — 절감 리포트 2026-12-10 · 2026-12-12 개정. 노드 한 대가 내려가도 남은 2대에 다 뜬다). Demo 내장 백엔드를 끈 만큼 안에서 해결한다. 구현 PR 에 관측 스택 전체의 requests/limits 합계와 노드 여유를 적는다.
 - 저장: PVC 를 쓰지 않는다(클러스터에 EBS CSI 없음). 모든 백엔드는 emptyDir. 완료 증거에 `kubectl get pvc -A` 가 비어 있음을 포함한다.
 - 보존: 메트릭 2일 · 로그 48시간 · 트레이스 24시간을 넘기지 않는다(emptyDir 용량 보호).
 - 민감 정보: Collector 의 기존 처리기(`transform/redact_sensitive_data`, `redaction` — 카드번호 마스킹 · CVV/PIN 삭제 · 이메일 해시)를 **제거하거나 약화하지 않는다**. 로그 · 트레이스에 카드번호 원문이 남으면 실패로 본다.

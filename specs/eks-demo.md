@@ -46,7 +46,7 @@
 
 - 모든 변경은 Git 브랜치 → PR → 사람 리뷰로만 한다. Claude 는 읽기 전용 권한으로 조회 · 분석 · PR 작성까지 한다.
 - `terraform apply/destroy` 와 prod Sync 는 승인자가 직접 실행한다. Claude 는 실행할 명령 · 예상 영향 · 되돌리는 방법을 PR 에 적는다.
-- 노드: m6i.xlarge, 최소 2대 · 최대 4대.
+- 노드: m6i.large, 최소 2대 · 최대 4대. 평소 3대(절감 리포트 2026-12-10, 2026-12-12 개정).
 - EKS API endpoint: 공개하되 작업자 IP/32 로 제한. IP 값은 커밋하지 않는 tfvars 로 사람이 넣는다.
 - Terraform state: S3 backend(`use_lockfile`). 버킷은 사람이 미리 만들고 지우지 않는다. backend 설정 파일(`backend.hcl`)은 커밋하지 않는다.
 - 모든 리소스에 `expires` 태그(생성 후 최대 7일)를 단다. 쓰지 않는 시간에는 내린다.

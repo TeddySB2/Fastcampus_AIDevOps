@@ -491,3 +491,23 @@ git add docs/requirements && git commit -m "docs: AI 운영 위협 모델 회의
 | --- | --- | --- |
 | 1-1 | `p7-ch1-start` | Part 6 완료(FinOps Agent · 리뷰어 · 노드 m6i.large 3대) + 회의 메모 `docs/requirements/ai-ops-safety.md`. 위협 모델 없음 |
 | 1-2 | `p7-ch1-2-start` | 1-1 결과: `docs/security/threat-model.md`. 위임 수준별 방어 문서 없음 |
+
+## Part 7 2장 준비 (승인 게이트: 허용 · 승인 · 차단 정책표 · 공개 Security Group 변경 차단)
+
+**미리 정해 둔 내용과 시작 상태**
+
+```bash
+git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p7-*:refs/tags/p7-*'
+git switch part3 && git pull origin part3
+git restore --source p7-ch2-start -- docs/requirements/approval-gate.md
+git add docs/requirements && git commit -m "docs: 승인 게이트 요구사항" && git push origin part3
+```
+
+- 2-1 은 `.claude/settings.json` 을 **좁히는** 쪽으로만 바꾼다(새 `allow` 없음). 이 저장소에서 auto · bypassPermissions 모드가 꺼지므로, 2-1 이 merge 된 뒤에는 승인 화면이 지금보다 자주 뜬다.
+- 2-2 의 실제 확인은 `terraform plan` 을 쓴다(사람의 AWS 자격 증명 · `infra/cluster` 의 `terraform init` 필요). apply 하지 않는다. 공개 ingress 를 더한 변경은 작업 브랜치에서만 만들고 merge 하지 않는다.
+- 게이트 · Hook 의 테스트(`tests/gate/`)는 AWS · 클러스터 없이 돈다.
+
+| 클립 | 태그 | 상태 |
+| --- | --- | --- |
+| 2-1 | `p7-ch2-start` | 1장 결과(`docs/security/threat-model.md` · `defense-by-level.md`) + 요구사항 `docs/requirements/approval-gate.md`. 정책표 없음 |
+| 2-2 | `p7-ch2-2-start` | 2-1 결과: `docs/security/approval-policy.md`, 정책표에 맞춘 `.claude/settings.json`, `tests/policy/`. 게이트 없음 |

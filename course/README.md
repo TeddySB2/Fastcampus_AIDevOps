@@ -472,3 +472,22 @@ git add docs/requirements && git commit -m "docs: FinOps Agent 회의 메모" &&
 | --- | --- | --- |
 | 5-1 | `p6-ch5-start` | 4장 완료(비용 구조 · 후보 표, 결정 칸 채움) + 회의 메모 `docs/requirements/finops-agent.md`. FinOps Agent · 절감 리포트 없음 |
 | 5-2 | `p6-ch5-2-start` | 5-1 결과: `.claude/agents/finops.md` · `docs/finops/reports/<날짜>-savings.md`. 개선 PR 없음 |
+
+## Part 7 1장 준비 (AI 운영 위협 모델 · 위임 수준별 방어)
+
+**회의 메모와 시작 상태**
+
+```bash
+git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p7-*:refs/tags/p7-*'
+git switch part3 && git pull origin part3
+git restore --source p7-ch1-start -- docs/requirements/ai-ops-safety.md
+git add docs/requirements && git commit -m "docs: AI 운영 위협 모델 회의 메모" && git push origin part3
+```
+
+- 1장은 분석만 한다. 권한(`.claude/settings.json`) · Hook · IAM 은 바꾸지 않는다. 우회가 되는지 실제로 시도하지 않는다.
+- 클러스터 · AWS 조회는 필요 없다(저장소 파일만 읽는다). Claude 의 결과는 저장소 상태에 따라 달라진다 — Part 6 까지 따라왔다면 같은 파일을 보게 된다.
+
+| 클립 | 태그 | 상태 |
+| --- | --- | --- |
+| 1-1 | `p7-ch1-start` | Part 6 완료(FinOps Agent · 리뷰어 · 노드 m6i.large 3대) + 회의 메모 `docs/requirements/ai-ops-safety.md`. 위협 모델 없음 |
+| 1-2 | `p7-ch1-2-start` | 1-1 결과: `docs/security/threat-model.md`. 위임 수준별 방어 문서 없음 |

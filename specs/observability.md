@@ -68,6 +68,7 @@
 - (Part 6 4장 추가) 비용 절감 후보 표. 비용 구조 문서의 줄마다 후보를 찾아(최대 여덟 개) 절감액 · 가용성 · 성능 · 복잡도 네 축으로 적고, 안정성 기준(평일 09 ~ 19 KST 주문 SLO 99%)을 깨는 후보는 "기준 위반", 노드 최소 2대 등 스펙을 바꾸는 후보는 "스펙 변경 필요" 로 표시한다. 조회는 전부 읽기다: `aws ce get-cost-and-usage`, AWS 공개 가격 파일, `kubectl get` · `top`, Grafana MCP. 결정 칸은 사람이 PR 리뷰에서 채운다. 리소스 · 설정 변경과 절감 리포트는 하지 않는다(5장 FinOps Agent) — `docs/finops/candidates.md`. 근거: `docs/requirements/finops-tradeoff.md`
 - (Part 6 5장 추가) FinOps Agent 정의(Claude Code 서브에이전트). 후보 표(`docs/finops/candidates.md`)에서 결정이 `5장에서 한다` 인 후보만 받아 절감 리포트(`docs/finops/reports/<YYYY-MM-DD>-savings.md`)를 만들고, 사람이 요청하면 리포트의 한 묶음을 개선 PR 로 만들고, 적용 다음 날 절감 효과 검증을 리포트 끝에 덧붙인다. 이 작업은 에이전트 정의까지다. 첫 절감 리포트(5-1), 개선 PR · 두 관점(Security · Reliability)의 리뷰 서브에이전트 · 검증 기록(5-2)은 다음 작업이다. 정기 실행(Headless)은 미정이라 두지 않는다. 허용 범위는 4장 FinOps Agent — `.claude/agents/finops.md`. 근거: `docs/requirements/finops-agent.md`
 - (Part 6 5장 추가) 개선 PR 의 리뷰 서브에이전트 둘. FinOps Agent 가 만든 개선 PR 을 올리기 전에 만든 쪽과 다른 서브에이전트가 두 관점으로 본다. `security-reviewer`: 권한 · 공개 범위 · 감사 기록이 줄거나 넓어지지 않는가. `reliability-reviewer`: 노드 한 대가 내려갈 때 다시 뜨는가, 메모리 여유와 limits, 교체 중 끊김, 되돌리기. 둘 다 읽기만 하고 판정(`막힘` · `권고` · `통과` · `확인 필요`)과 근거를 돌려준다. 그 전문을 PR 본문에 남긴다. 이 작업은 리뷰어 정의까지다. 개선 PR 과 검증 기록(5-2)은 다음 작업이다. 허용 범위는 4장 개선 PR 리뷰어 — `.claude/agents/security-reviewer.md`, `.claude/agents/reliability-reviewer.md`. 근거: `docs/requirements/finops-agent.md` "개선 PR 과 리뷰"
+- (Part 7 1장 추가) AI 운영 위협 모델. 이 저장소에서 도는 Claude Code(대화형 · Headless · 서브에이전트 · `ai-fix`)의 자산 · 입구 · 위협 목록(위협마다 시나리오 · 지금 막는 것의 파일과 줄 · 빈틈 · 심각도 · 다룰 장)을 문서로 적는다. 말로만 있는 규칙과 도구가 강제하는 규칙을 나눈다. 규칙과 코드를 읽기만 한다: 권한 · Hook · IAM · 설정을 바꾸지 않고, 우회를 실제로 시도하지 않고, prod 는 보지 않는다. 위임 수준별 방어 체계(`docs/security/defense-by-level.md`)는 다음 작업이다 — `docs/security/threat-model.md`. 근거: `docs/requirements/ai-ops-safety.md`
 
 제외 (별도 요구사항 필요)
 - 위 주문 실패 알람(burn-rate 3단계) 외의 알람 룰 · 기록(recording) 규칙 · 알람 등급 · 수신처 (알람 정책 회의 뒤 별도 작업). Alertmanager 는 설치만 하고 라우팅은 비워 둔다
@@ -308,6 +309,7 @@ span_metrics 메트릭 이름은 `traces_span_metrics_calls_total` · `traces_sp
 | 주간 리포트 정기 실행 (작업 정의 · 프롬프트 · 수집 스크립트 · launchd 예시) | `scripts/headless` | 저장소 |
 | FinOps Agent 정의 · 절감 리포트 | `.claude/agents/finops.md` · `docs/finops/reports` | 저장소. 에이전트 정의는 CODEOWNERS 승인 |
 | 개선 PR 리뷰어 정의 (Security · Reliability) | `.claude/agents/security-reviewer.md` · `.claude/agents/reliability-reviewer.md` | 저장소. CODEOWNERS 승인 |
+| AI 운영 위협 모델 | `docs/security/threat-model.md` | 저장소 |
 | Grafana admin Secret | 클러스터 `observability/grafana-admin` | 사람 (예외, 4장) |
 
 구현 PR 의 검증(팀 규칙 완료 조건): YAML 파싱, 세 차트와 Demo 차트의 `helm template` 렌더링, `kubeconform`. Demo 렌더링 명령은 `gitops/CLAUDE.md` 의 것을 쓴다.

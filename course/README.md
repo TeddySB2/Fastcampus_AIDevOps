@@ -464,11 +464,16 @@ git restore --source p6-ch5-start -- docs/requirements/finops-agent.md
 git add docs/requirements && git commit -m "docs: FinOps Agent 회의 메모" && git push origin part3
 ```
 
-- 4-2 후보 표(`docs/finops/candidates.md`)의 "사람이 정할 칸" 을 내가 먼저 채운다. 강의에서는 후보 2(m6i.xlarge → m6i.large)와 7(컨트롤 플레인 로그 줄이기)을 `5장에서 한다` 로 정했다. 다른 후보를 고르면 리포트와 PR 도 그 후보로 나온다.
-- 5-2 의 `terraform apply` 는 내가 직접 한다. 노드 그룹이 교체되면 관측 데이터(emptyDir)가 사라지고, 교체 중 몇 분간 Demo 가 끊길 수 있다.
-- 절감 효과는 **적용한 다음 날** Cost Explorer 로 본다(하루 늦게 반영, 일 단위는 UTC). 5-2 는 적용한 날과 다음 날 두 번에 나눠 진행한다.
+- 4-2 후보 표(`docs/finops/candidates.md`)의 "사람이 정할 칸" 을 내가 먼저 채운다. 강의에서는 후보 2(노드 유형 바꾸기)와 7(컨트롤 플레인 로그 줄이기)을 `5장에서 한다` 로 정했고, 5-2 직전에 후보 2 를 **m6i.xlarge 2대 → m6i.large 3대** 로 바꿨다(2대면 노드 한 대가 내려갈 때 안정성 기준을 못 지킨다). 다른 후보를 고르면 리포트와 PR 도 그 후보로 나온다.
+- 리포트와 결정이 다르면 FinOps Agent 는 개선 PR 을 만들지 않고 멈춘다. 강의에서도 멈췄고, 리포트를 3대 기준으로 먼저 고쳐 PR 로 merge 한 뒤 다시 요청했다(PR #93 → #94).
+- 5-2 의 `terraform apply` 는 내가 직접 한다. 노드 그룹이 교체되면 관측 데이터(emptyDir)가 사라지고, 교체 중 몇 분간 Demo 가 끊길 수 있다. 새 그룹을 먼저 만들고 옛 그룹을 지우므로 교체 중에는 노드가 잠깐 5대다. 강의에서는 약 8분 걸렸다.
+- 영상은 적용(apply)과 노드 확인까지다. 절감 효과 검증은 **적용한 다음 날** 각자 한다(Cost Explorer 는 하루 늦게 반영, 일 단위는 UTC). 새 세션에서 아래처럼 요청하면 FinOps Agent 가 리포트 2-6 의 방법대로 확인하고 리포트 끝에 덧붙인다. 한 주가 지나면 3장의 주간 리포트가 비용 변화를 보여 준다.
+  ```
+  > 어제 적용한 거 절감 효과 검증해줘
+  ```
 
 | 클립 | 태그 | 상태 |
 | --- | --- | --- |
 | 5-1 | `p6-ch5-start` | 4장 완료(비용 구조 · 후보 표, 결정 칸 채움) + 회의 메모 `docs/requirements/finops-agent.md`. FinOps Agent · 절감 리포트 없음 |
 | 5-2 | `p6-ch5-2-start` | 5-1 결과: `.claude/agents/finops.md` · `docs/finops/reports/<날짜>-savings.md`. 개선 PR 없음 |
+| 완성본 | `part3` (원본 저장소) | Part 6 완료: 리뷰어 둘(`.claude/agents/security-reviewer.md` · `reliability-reviewer.md`), 리포트 3대 개정, 노드 m6i.large 3대(PR #92 · #93 · #94). 다음 날 검증 기록은 없다 |

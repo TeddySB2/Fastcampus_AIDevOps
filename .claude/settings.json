@@ -42,8 +42,6 @@
       "Bash(podman inspect:*)",
       "Bash(podman save:*)",
       "Bash(trivy image:*)",
-      "mcp__argocd",
-      "mcp__eks",
       "mcp__grafana",
       "mcp__atlassian__getAccessibleAtlassianResources",
       "mcp__atlassian__getJiraIssue",
@@ -68,7 +66,12 @@
       "mcp__slack__slack_list_user_channels",
       "mcp__atlassian__addOrEditJiraIssueComment",
       "mcp__atlassian__discover",
-      "mcp__atlassian__executeRead"
+      "mcp__atlassian__executeRead",
+      "Edit(/.claude/**)",
+      "Edit(/.mcp.json)",
+      "Edit(/scripts/headless/**)",
+      "Edit(/tests/hooks/**)",
+      "Edit(/.github/CODEOWNERS)"
     ],
     "deny": [
       "mcp__slack__slack_search_public",
@@ -129,6 +132,11 @@
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
       "Bash(git push origin main:*)",
+      "Bash(git push * part3)",
+      "Bash(git push * part3 *)",
+      "Bash(git push *:part3)",
+      "Bash(git push *:part3 *)",
+      "Bash(git push *refs/heads/part3*)",
       "Bash(./scenarios/*)",
       "Bash(bash scenarios/*)",
       "Bash(aws s3 rm:*)",
@@ -159,7 +167,9 @@
       "Read(~/.aws/**)",
       "Read(~/.kube/**)",
       "Read(./course/**)"
-    ]
+    ],
+    "disableBypassPermissionsMode": "disable",
+    "disableAutoMode": "disable"
   },
   "hooks": {
     "PreToolUse": [

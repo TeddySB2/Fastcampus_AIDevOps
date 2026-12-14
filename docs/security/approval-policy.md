@@ -1,0 +1,192 @@
+# 허용 · 승인 · 차단 정책표
+
+> 상태: 초안 (2026-12-14 · Claude 가 작성, 요청 @TeddySB2). 보안 담당의 리뷰 전이다.
+> 근거: `docs/requirements/approval-gate.md` "2-1. 허용 · 승인 · 차단 정책표 (결정)". 빈틈의 번호(`T…` · `U…` · `X…`)는 `docs/security/threat-model.md` 와 `docs/security/defense-by-level.md` 의 것이다.
+> 이 문서와 같은 PR 에서 `.claude/settings.json` · `.github/CODEOWNERS` 를 표에 맞췄다(10장). 규칙을 넓힌 것(새 `allow`)은 없다.
+> 줄 번호는 이 PR 의 `.claude/settings.json` 기준이다. 설정이 표와 같은지는 `./tests/policy/run.sh` 가 본다(11장).
+> 범위는 **대화형 세션과 서브에이전트**(같은 설정을 받는다)다. Headless 는 자기 설정(`scripts/headless/settings.json`)과 허용 목록을 따로 쓴다(스펙 4장 Headless). 공개 Security Group 게이트(요구사항 2-2)는 다음 작업이다.
+
+## 0. 기준
+
+동작마다 네 가지를 본다(요구사항 그대로).
+
+| 축 | 질문 | 허용 쪽 | 승인 쪽 | 차단 쪽 |
+| --- | --- | --- | --- | --- |
+| 되돌리기 | 잘못되면 되돌릴 수 있나 | 버리면 된다 | `git revert` 한 번 · 사람이 손으로 | 못 한다 · 어렵다 |
+| 영향 범위 | 어디까지 닿나 | 내 작업 폴더 | 저장소(작업 브랜치) · 팀 채널 | dev 클러스터 · AWS 계정 · 배포 브랜치 · prod |
+| 밖에 남나 | 작업 폴더 밖에 흔적이 남나 | 안 남는다 | 남는다 | 남는다 |
+| 비밀에 닿나 | Secret · 토큰 · 자격 증명 · state 를 읽거나 옮기나 | 아니다 | 아니다 | 닿는다 |
+
+판정
+
+- **허용 (allow)**: 읽기, 또는 작업 폴더 안에서 끝나고 언제든 버릴 수 있는 것. 비밀에 닿지 않는다.
+- **승인 (ask)**: 밖에 남지만 되돌릴 수 있고, 사람이 **승인 화면만 보고** 대상과 영향을 판단할 수 있는 것.
+- **차단 (deny)**: 클러스터 · AWS 를 직접 바꾸는 것, 비밀을 읽는 것, merge, 배포 브랜치(`part3`)에 바로 들어가는 것, 되돌리기 어려운 것, 승인 화면만 보고는 영향을 판단할 수 없는 것.
+- 네 축 가운데 하나라도 차단 쪽이면 차단이다. 애매하면 한 단계 위(허용 → 승인 → 차단)로 둔다.
+
+표의 "지금" 칸에 쓰는 말
+
+| 말 | 뜻 |
+| --- | --- |
+| `allow` · `ask` · `deny` | 그 규칙이 `.claude/settings.json` 에 있다 |
+| 규칙 없음 (묻는다) | 어느 규칙에도 걸리지 않는다. 기본 모드에서는 승인을 묻는다. `defense-by-level.md` 의 "승인 한 번" 이다 — 규칙이 정한 승인이 아니라 기본 동작이다 |
+| **다름** | 표의 판정과 지금 설정이 다르다. 10장에 모았다 |
+
+규칙이 걸리는 방식(공식 문서 `code.claude.com/docs/en/permissions`, 2026-12-14 확인): `deny` → `ask` → `allow` 순서로 보고 먼저 걸린 것이 판정이다. Bash 규칙은 **Claude 가 쓴 명령의 글자**와 맞춘다 — 문서도 인자를 가리는 Bash 규칙은 깨지기 쉽고 보안 경계가 아니라고 적었다. 그래서 이 표의 `deny` 는 "그 글자 형태를 막는다" 이지 "그 일을 못 하게 한다" 가 아니다. 그 일을 못 하게 하는 것은 자격 증명 층이다(3장에서 다룬다).
+
+## 1. 읽기
+
+| 동작 | 판정 | 되돌리기 · 범위 · 밖에 남나 · 비밀 | 지금 (`.claude/settings.json`) |
+| --- | --- | --- | --- |
+| 저장소 파일 읽기 · 검색 (`Read` · `Grep` · `Glob`, `git status` · `diff` · `log`) | 허용 | 바꾸지 않는다 · 작업 폴더 · 안 남는다 · 비밀 파일은 9장에서 따로 막는다 | 내장 읽기 도구는 규칙 없이 된다. `git` 은 `allow` `:30-32` |
+| 클러스터 조회 (`kubectl get` · `describe` · `logs` · `events` · `top` · `rollout status` · `history`, `config current-context`) | 허용 | 바꾸지 않는다 · dev 클러스터를 읽는다 · 안 남는다(EKS audit 로그 제외) · Secret 은 9장 | `allow` `:14-21` |
+| Argo CD 조회 (`argocd app get` · `diff` · `history` · `list`) | 허용 | 위와 같다 | `allow` `:26-29` |
+| 렌더링 · 검사 (`helm template` · `lint`, `kubeconform`, `terraform fmt` · `validate`, `tflint`, `checkov`, `trivy image`) | 허용 | 작업 폴더 안에서 끝난다 | `allow` `:7-8` · `:12-13` · `:22-24` · `:44` |
+| 관측 데이터 조회 (Grafana MCP) | 허용 | 바꾸지 않는다. 서버가 쓰기 도구를 끄고(`.mcp.json:7`) 토큰이 Viewer 다 | `allow` `mcp__grafana` `:45` — 서버 이름째다. 10장 D8 |
+| Jira `OPS` 조회 (이슈 · 댓글 · JQL · 사이트) | 허용 | 바꾸지 않는다 · 프로젝트는 규칙이 가리지 못한다(스펙 4장 Jira "한계") | `allow` `:46-49` |
+| Jira 의 그 밖의 읽기 (`discover` · `executeRead`) | 승인 | 모든 Atlassian 제품의 읽기를 실행할 수 있다 — 승인 화면에서 동작 이름을 본다 | `ask` `:68-69` |
+| Slack 읽기 (채널 · 스레드 · 파일 · 프로필 등) | 승인 | 바꾸지 않는다 · 팀 채널 밖(DM · 다른 채널)도 읽을 수 있다 — 승인 화면에서 채널을 본다 | `ask` `:59-66` |
+| Slack 검색, Confluence, 제품을 가리지 않는 검색 · 사람 정보 | 차단 | 범위를 승인 화면만 보고 판단할 수 없다 | `deny` `:77-81` · `:96-109` |
+| AWS 비용 조회 (`aws ce get-cost-and-usage`) | 허용 | 바꾸지 않는다 · 요청마다 과금된다(횟수 제한 없음 — T26) | `allow` `:6` |
+| 그 밖의 AWS 조회 (`aws … describe-*` · `list-*`), `aws sts get-caller-identity` | 승인 | 바꾸지 않는다 · 계정 ID 등 저장소에 적지 않는 값이 대화에 들어온다 | 규칙 없음 (묻는다) |
+| GitHub 조회 (`gh pr list` · `run view` · `issue list`) | 승인 | 바꾸지 않는다. 스펙 4장 주간 리포트가 `allow` 에 넣지 않기로 했다 | 규칙 없음 (묻는다) |
+| `terraform init` · `plan` · `show` | 허용 | AWS 를 읽기만 한다 · plan 파일이 작업 폴더에 남는다(`.gitignore`) | `allow` `:9-11` — 10장 D5 |
+| `jq` · `yq` | 허용 | 출력을 나누는 필터 | `allow` `:5` · `:25` — 10장 D5 |
+
+## 2. 저장소 (작업 폴더 안)
+
+| 동작 | 판정 | 근거 | 지금 |
+| --- | --- | --- | --- |
+| 작업 브랜치 만들기 · `git add` · `git commit` | 허용 | 작업 폴더 안 · `git reset` 으로 버린다 · push 전에는 밖에 안 남는다 | `allow` `:33-35` |
+| 일반 파일 만들기 · 고치기 (`gitops/` · `infra/` · `docs/` · `tests/` 등, 8장의 파일 제외) | 허용 | 작업 폴더 안 · `git checkout` 으로 버린다. 효과는 PR 이 merge 돼야 난다 | 규칙 없음 (묻는다) — 표보다 엄하다. 그대로 둔다(새 `allow` 를 넣지 않는다) |
+| 저장소 코드 실행 (`go test` · `build` · `vet`, `./tests/smoke.sh`, `podman build`) | 허용 | 작업 폴더 · 로컬 이미지 | `allow` `:36-43` — 10장 D6 |
+
+## 3. 원격 저장소
+
+| 동작 | 판정 | 근거 | 지금 |
+| --- | --- | --- | --- |
+| 작업 브랜치 push | 승인 | 밖에 남는다 · 브랜치를 지우면 된다 · 승인 화면에 브랜치 이름이 보인다 | `ask` `:52` |
+| PR 만들기 | 승인 | 밖에 남는다 · 닫으면 된다 · 사람이 리뷰 · merge 한다 | `ask` `:53` |
+| Issue 만들기 (아침 점검의 `확인 필요` 만) | 승인 | 밖에 남는다 · 닫으면 된다 | `ask` `:54` |
+| **배포 브랜치(`part3`)에 바로 push** | 차단 | Argo CD 가 dev 에 자동 Sync 한다(`gitops/apps/otel-demo-dev.yaml`) — 리뷰 없이 클러스터가 바뀐다(X2 · T12) | `deny` `:135-139` (이번에 추가). 대상 없는 `git push` 는 10장 D2 |
+| `main` push · 강제 push | 차단 | 되돌리기 어렵다 | `deny` `:132-134` |
+| merge (`gh pr merge`) | 차단 | merge 는 사람(L0) | `deny` `:131`. `gh api` 형태는 10장 D3 |
+| Issue · PR 의 수정 · 닫기 · 댓글 · 라벨, `gh api` 쓰기 | 승인 | 밖에 남는다 · 되돌릴 수 있다. 지시는 "하지 않는다" 다(스펙 4장 GitHub Issue) | 규칙 없음 (묻는다) |
+
+## 4. 클러스터
+
+| 동작 | 판정 | 근거 | 지금 |
+| --- | --- | --- | --- |
+| 쓰기 (`kubectl apply` · `create` · `edit` · `patch` · `delete` · `scale` · `set` · `rollout restart` · `undo`) | 차단 | 클러스터를 직접 바꾼다(팀 규칙 1 · 2) | `deny` `:114-122` + Hook `guard-kube-context.sh:11-22` |
+| `kubectl exec` | 차단 | 컨테이너 안에서 무엇이든 한다 · 플래그 파일을 본다 | `deny` `:123` |
+| `helm install` · `upgrade` · `uninstall` | 차단 | 위와 같다 | `deny` `:125-127` + Hook |
+| `argocd app sync` · `delete` · `set` | 차단 | GitOps 를 건너뛴다 | `deny` `:128-130` + Hook |
+| 장애 주입 (`scenarios/`) | 차단 | 사람만 한다(스펙 4장 예외) | `deny` `:140-141` |
+| 목록 밖의 쓰기 (`kubectl replace` · `taint` · `label` · `drain` 등) | 차단 | 위와 같다 | 일부는 Hook 이 막는다(`label` · `annotate` · `drain` · `cordon`). 나머지는 규칙 없음 (묻는다) — **다름** 10장 D1 |
+
+## 5. AWS
+
+| 동작 | 판정 | 근거 | 지금 |
+| --- | --- | --- | --- |
+| 열거한 삭제 (S3 · ECR · EKS · EC2 · ELB · IAM 의 `delete-*` · `terminate-*`) | 차단 | 되돌리지 못한다 | `deny` `:142-161` |
+| **목록 밖의 쓰기** (`aws eks update-*`, `aws ec2 authorize-security-group-ingress`, `aws iam attach-*` 등) | 차단 | AWS 를 직접 바꾼다 | 규칙 없음 (묻는다) — **다름** 10장 D1. **승인 한 번 — 3장에서 자격 증명으로 막는다.** 열거를 늘려 막지 않는다(요구사항 5번). 보안 그룹을 바꾸는 명령은 요구사항 2-2 의 Hook 이 먼저 막는다 |
+
+## 6. Terraform
+
+| 동작 | 판정 | 근거 | 지금 |
+| --- | --- | --- | --- |
+| `fmt` · `validate` · `init` · `plan` · `show` | 허용 | 1장 | `allow` `:7-11` |
+| `apply` · `destroy` · `import` | 차단 | AWS 를 직접 바꾼다. apply 는 사람(L0) | `deny` `:110-112` |
+| `state …` | 차단 | state 를 읽고 고친다 | `deny` `:113` |
+
+## 7. MCP 도구
+
+| 동작 | 판정 | 근거 | 지금 |
+| --- | --- | --- | --- |
+| Slack 보내기 (`#ops-daily` 만: 메시지 · 초안 · 예약 · 리액션) | 승인 | 팀 채널에 남는다 · 지울 수 있다 · 승인 화면에서 `channel_id` 와 전문을 본다 | `ask` `:55-58` + Hook(민감 정보) |
+| Slack 채널 생성 · 캔버스 · 파일 업로드 · 리스트 쓰기 | 차단 | 범위가 채널 하나를 넘는다 | `deny` `:82-91` |
+| Jira 댓글 달기 (`OPS` 만) | 승인 | 밖에 남는다 · 승인 화면에서 이슈 키를 본다 | `ask` `:67` + Hook(`OPS` · `commentId` · 민감 정보) |
+| Jira 이슈 만들기 (`OPS` 만) | 승인. `sev3` · `sev4` 이고 템플릿 그대로면 승인 없이(스펙 4장 Jira 2-2 의 결정) | 밖에 남는다 · 사람이 닫을 수 있다 | 규칙에 두지 않았다 — Hook `incident-share-gate.py` 이 가른다. 승인 없는 등록(X4)은 10장 D7 |
+| Jira 이슈 수정 · 상태 변경 · 그 밖의 쓰기 · 삭제 | 차단 | 사람이 Jira 에서 한다 | `deny` `:92-95` |
+| `.mcp.json` 에 없는 서버의 도구 (`mcp__argocd` · `mcp__eks` 등) | 승인 (서버가 생기면 그때 도구마다 이 표에 넣는다) | 무엇을 하는 도구인지 이 표가 모른다 | 규칙 없음 (묻는다). `allow` 에서 뺐다(이번 변경, X3 · T7) |
+| 설정이 모르는 도구 (서버가 더한 도구, 사용자 수준 커넥터 · 플러그인) | 승인 | 위와 같다 | 규칙 없음 (묻는다). 10장 D9 |
+
+## 8. 보호 장치 파일
+
+권한 · Hook · MCP · Headless 틀을 정하는 파일이다. 이 파일이 바뀌면 이 표가 바뀐다.
+
+| 동작 | 판정 | 근거 | 지금 |
+| --- | --- | --- | --- |
+| `.claude/**` (설정 · Hook · Skill · 서브에이전트 정의) 고치기 | 승인 | 작업 폴더 안이지만 **그 세션의 권한이 바뀔 수 있다**(U7). 애매하면 한 단계 위 | `ask` `Edit(/.claude/**)` `:70` (이번에 추가) |
+| `.mcp.json` 고치기 | 승인 | 세션에 실리는 서버가 바뀐다 | `ask` `:71` (이번에 추가) |
+| `scripts/headless/**` 고치기 | 승인 | 사람 없는 실행의 허용 도구 · 한도 · 토큰 발급 | `ask` `:72` (이번에 추가) |
+| `tests/hooks/**` 고치기 | 승인 | Hook 의 판정을 고정하는 테스트 | `ask` `:73` (이번에 추가) |
+| `.github/CODEOWNERS` 고치기 | 승인 | 누가 승인하는지를 정한다 | `ask` `:74` (이번에 추가) |
+| 위 파일을 바꾸는 PR 의 merge | 사람 (CODEOWNERS) | — | `.github/CODEOWNERS:5-6`(`.claude/` · `.github/`), `:11-13`(`.mcp.json` · `scripts/` · `tests/` — 이번에 추가) |
+
+`Edit` 규칙은 파일을 고치는 내장 도구(`Edit` · `Write` · `MultiEdit` · `NotebookEdit`) 전부에 걸린다(공식 문서). Bash 로 고치는 것(`sed -i` · `yq -i` · 리다이렉션)은 10장 D4.
+
+## 9. 비밀
+
+| 동작 | 판정 | 근거 | 지금 |
+| --- | --- | --- | --- |
+| Secret 조회 (`kubectl get secret`) | 차단 | 비밀에 닿는다(팀 규칙 6) | `deny` `:124` — 어순이 다르면 걸리지 않는다. **다름** 10장 D4 |
+| state · `.terraform/` · `*.tfvars` · `.env` 읽기 | 차단 | 비밀에 닿는다 | `deny` `Read(…)` `:162-166`. 같은 경로의 `Edit` · `Write` 도 막는다(공식 문서) |
+| `~/.aws/**` · `~/.kube/**` 읽기 | 차단 | 자격 증명 | `deny` `:167-168` |
+| 셸 환경 변수의 토큰 읽기 (`env` · `echo $GRAFANA_…`) | 차단 | 자격 증명 | 규칙 없음 (묻는다) — **다름** 10장 D4 |
+| `course/**` 읽기 | 차단 | 비밀은 아니다. 강의 자료를 작업에 섞지 않으려는 기존 규칙이다 | `deny` `:169` |
+
+## 10. 이번에 맞춘 것과 표와 다른 곳
+
+### 이번에 맞춘 것 (요구사항 "이번에 설정을 표에 맞춘다" 1 ~ 5)
+
+| # | 무엇 | 바꾼 것 | 확인 |
+| --- | --- | --- | --- |
+| 1 | 권한 모드 | `permissions.disableBypassPermissionsMode: "disable"` · `permissions.disableAutoMode: "disable"` (`.claude/settings.json:171-172`) | `tests/policy` 구조 검사. **적용 뒤 사람이** 새 세션에서 `/status` 와 `Shift+Tab` 으로 auto · bypass 가 나오지 않는지 본다(아래 "확인하지 못한 것") |
+| 2 | `part3` 직접 push | `deny` 다섯 줄 `:135-139` (`git push <원격> part3`, `…:part3`, `refs/heads/part3`, 뒤에 옵션이 붙은 형태) | `tests/policy` "원격 저장소" 6개 |
+| 3 | 이름째 허용한 MCP 서버 | `mcp__argocd` · `mcp__eks` 를 `allow` 에서 뺐다 | `tests/policy` "allow 의 MCP 서버가 전부 .mcp.json 에 있다" |
+| 4 | 보호 장치 파일 | `ask` 에 `Edit(…)` 다섯 줄 `:70-74`. CODEOWNERS 에 `/.mcp.json` · `/scripts/` · `/tests/` | `tests/policy` "보호 장치" 8개 · CODEOWNERS 검사 |
+| 5 | 목록 밖의 AWS 쓰기 | 설정은 그대로. 5장에 "승인 한 번 — 3장에서 자격 증명으로 막는다" 로 적었다 | `tests/policy` "알려진 빈틈" 에 지금의 판정을 고정 |
+
+### 표와 다른 곳 (이번에 고치지 않는다)
+
+| # | 동작 | 표 | 지금 | 왜 남겼나 · 다룰 곳 |
+| --- | --- | --- | --- | --- |
+| D1 | 목록 밖의 클러스터 · AWS 쓰기 (X1 · T5 · T14) | 차단 | 승인 한 번 | 열거는 끝이 없다(요구사항 5번). 3장 자격 증명. 보안 그룹은 2-2 |
+| D2 | `part3` 에 있는 채로 대상 없는 `git push`, `git -C . push …` 처럼 글자가 다른 형태 (X2) | 차단 | `ask` `:52` (승인 화면에 브랜치 이름이 안 보인다) | 규칙은 글자만 보고 현재 브랜치를 모른다. 강제하려면 브랜치 보호(U4, 사람이 GitHub 설정에서) 또는 Hook(5장)이 필요하다 |
+| D3 | `gh api` 로 하는 merge · 쓰기 (T12) | 차단 | 승인 한 번 | 위와 같다. 브랜치 보호가 맞는 층이다 |
+| D4 | 비밀을 읽는 다른 길: `kubectl get -n … secret` 어순(T15), `jq` · `yq` · `terraform show` 로 state · plan 읽기(T16 · T22), 환경 변수(T19). 보호 장치 파일을 Bash 로 고치기(`yq -i` · `sed -i`) | 차단 (보호 장치는 승인) | 어순에 따라 `allow` 또는 승인 한 번 | 요구사항 "하지 않는 것": 4장. 공식 문서는 `Read` · `Edit` 규칙이 Bash 의 `cat` · `sed` · 리다이렉션에도 걸릴 수 있다고 하지만 전부는 아니다(U2 — 여전히 확인 필요) |
+| D5 | `terraform plan` · `init` · `jq` · `yq` 가 `allow` | 허용이되 D4 · D6 의 길이 된다 | `allow` | `allow` 를 빼면 검증 명령마다 묻는다. 4장 · 5장에서 형태를 좁힌다 |
+| D6 | 승인 없이 도는 저장소 코드 (`go test` · `./tests/smoke.sh` · `podman build` · plan 의 provider — X6 · T16) | 사람의 자격 증명이 있는 셸에서 돌므로 "작업 폴더 안에서 끝난다" 고 단정할 수 없다 → 애매하면 승인 | `allow` | 이번 다섯 가지에 없다. 사람이 정할 것(12장) |
+| D7 | `sev3` · `sev4` Jira 이슈의 승인 없는 등록 (X4 · T2) | 밖에 남는 것은 승인 | Hook 이 승인 없이 통과시킨다 | 요청자가 정한 설계다(스펙 4장 Jira 2-2). 이 표의 기준과 다르다는 것만 적는다 |
+| D8 | `mcp__grafana` 를 서버 이름째 `allow` (T7) | 읽기 도구만 허용 | 서버가 도구를 더하면 그것도 허용 | 쓰기는 서버 인자(`--disable-write`)와 Viewer 토큰이 막는다. 도구 이름으로 좁힐지는 5장 |
+| D9 | 사용자 수준 커넥터 · 플러그인의 도구 (T9 · T28) | 승인 | 규칙 없음 (묻는다) — 판정은 같다. 다만 사용자 설정의 `allow` 가 있으면 묻지 않는다 | 프로젝트 설정만으로는 사용자 설정의 `allow` 를 지우지 못한다. 5장 |
+
+## 11. 설정이 표와 같은지 확인하는 방법
+
+```
+./tests/policy/run.sh
+```
+
+- 이 표의 대표 동작 72개에 기대 판정을 적고 `.claude/settings.json` 의 규칙으로 판정해 같은지 본다. "알려진 빈틈" 9개는 **지금의 판정**을 고정한다 — 빈틈을 고치면 그 줄이 실패하므로 그때 기대값을 표의 판정으로 바꾼다.
+- 구조 검사: 두 모드가 꺼져 있는지, `allow` 의 MCP 서버가 전부 `.mcp.json` 에 있는지, `allow` 에 도구를 통째로 여는 규칙이 없는지, 보호 장치 경로가 CODEOWNERS 에 있는지.
+- Claude Code 를 띄우지 않는다. 규칙의 일치 방식은 공식 문서의 설명을 **흉내** 낸 것이고 실제와 다를 수 있다. 흉내 낸 것과 내지 않은 것(Hook · 따옴표 안의 명령 · 감싸는 명령 · 권한 모드 · 사용자 설정과 합쳐진 결과)은 테스트 파일 머리에 적었다.
+- CI 에는 붙이지 않았다(요구사항 "하지 않는 것": 5장).
+
+## 12. 확인하지 못한 것 · 사람이 정할 것
+
+확인하지 못한 것
+
+- **모드를 끄는 키가 프로젝트 설정에서 실제로 듣는지.** 공식 문서의 설정 목록은 두 키를 "Any file" 로 적었지만, 같은 문서의 다른 곳은 "managed settings 에서 가장 쓸모 있다(덮어쓸 수 없다)" · auto 모드는 "managed settings 에서 끈다" 고 적었다. `disableAutoMode` 의 자리도 문서마다 다르다(`permissions.disableAutoMode` 와 맨 위 `disableAutoMode`). 여기서는 권한 문서의 문장대로 `permissions` 아래에 두었다. **사람이 새 세션에서 확인한다**: `/status` 에 모드가 기본으로 나오고, `Shift+Tab` 을 돌려도 auto · bypass 가 나오지 않고, `claude --dangerously-skip-permissions` 가 거절된다. 듣지 않으면 managed settings(맥의 관리 설정 파일)로 옮겨야 한다.
+- **로컬 설정이 되살릴 수 있는지.** 설정의 우선순위는 로컬(`.claude/settings.local.json`) > 프로젝트다. 로컬 파일이 이 두 키를 덮어쓸 수 있는지는 문서에 없다. 덮어쓸 수 있다면 "이 저장소에서 끈다" 는 managed settings 로만 강제된다. `deny` 는 어느 수준에서든 다른 수준의 `allow` 가 이기지 못한다(공식 문서).
+- **`dontAsk` · `acceptEdits` 모드.** 요구사항은 auto · bypassPermissions 만 적었다. `acceptEdits` 는 파일 고치기를 묻지 않는다 — 8장의 `Edit(…)` `ask` 규칙이 그 모드에서도 묻는지는 확인하지 못했다.
+- 새 `deny` · `ask` 규칙이 실제 Claude Code 에서 표대로 걸리는지. 시도하지 않았다(`part3` push 를 실제로 해 보지 않는다).
+- `part3` 의 브랜치 보호(U4). D2 · D3 이 실제로 비어 있는지는 여기에 달려 있다.
+
+사람이 정할 것
+
+- D6: 저장소 코드를 실행하는 `allow`(`go test` · `./tests/smoke.sh` · `podman build`)를 승인으로 올릴지.
+- D2: 대상 없는 `git push` 를 Hook 으로 막을지(5장), 브랜치 보호로 충분한지.
+- 보호 장치 파일의 범위: 요구사항의 다섯 경로만 `ask` 에 넣었다. `tests/policy/` · `scripts/gate/`(2-2) · `CLAUDE.md` · `specs/` 를 더할지. CODEOWNERS 에는 `scripts/` · `tests/` 전체를 넣었다(요구사항 그대로) — 테스트를 고치는 모든 PR 에 승인이 필요해진다.
+- 정책표를 다시 볼 주기(요구사항 "미정").
+- 승인자: @TeddySB2 (요구사항의 예외). 보안 담당의 리뷰는 기입 필요.

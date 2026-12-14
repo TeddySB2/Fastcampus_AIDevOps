@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# 정책 테스트: 정책표(docs/security/approval-policy.md)의 대표 동작마다 기대 판정을 적고,
+# .claude/settings.json 의 규칙으로 판정해 같은지 본다. Claude Code 를 띄우지 않는다. 필요: python3
+#   ./tests/policy/run.sh
+#
+# 이 파일은 Claude Code 의 규칙 일치를 **흉내** 낸다. 실제와 다를 수 있다.
+# 흉내 낸 것 (공식 문서 code.claude.com/docs/en/permissions, 2026-12-14 확인):
+#   - 순서: deny → ask → allow. 먼저 걸린 것이 판정이다. 아무 규칙에도 안 걸리면 기본 모드에서 승인을 묻는다
+#     (아래에서 "ask*" 로 적는다. "승인 한 번" 이지만 규칙이 정한 것이 아니다).
+#   - Bash: `*` 는 어디에나 올 수 있고 공백을 포함한 아무 글자와 맞는다. `*` 가 없으면 명령 전체가 같아야 한다.
+#     끝의 `:*` 는 ` *` 와 같다. 끝의 ` *` 는 뒤에 아무것도 없는 명령과도 맞는다.
+#     `&&` `||` `;` `|` `&` 줄바꿈으로 이어진 명령은 조각마다 판정하고 가장 엄한 것을 쓴다.
+#     deny · ask 는 앞의 환경 변수 대입(`A=b cmd`)을 건너뛰고 맞춘다.
+#   - Read · Edit: `/경로` 는 프로젝트 루트, `./경로` 는 현재 폴더(여기서는 루트), `~/경로` 는 홈.
+#     `*` 는 한 폴더 안, `**` 는 폴더를 넘는다. Edit 규칙은 Write · MultiEdit · NotebookEdit 에도 걸린다.
+#     Read deny 는 같은 경로의 Edit · Write 도 막는다.
+#   - MCP: `mcp__서버` 는 그 서버의 모든 도구, `mcp__서버__도구` 는 그 도구 하나.
+# 흉내 내지 않은 것 (그래서 이 테스트가 통과해도 확인되지 않는 것):
+#   - Hook 의 판정(guard-kube-context.sh · incident-share-gate.py). Hook 은 tests/hooks 가 본다.
+#   - 따옴표 · 명령 치환 · 서브셸 안의 명령, `timeout` · `nohup` 같은 감싸는 명령을 벗기는 것.
+#   - Read · Edit 규칙이 Bash 의 `cat` · `sed` · 리다이렉션에 걸리는 것 (문서: 걸릴 수 있으나 전부는 아니다).
+#   - 권한 모드, 사용자 · 로컬 설정(settings.local.json)과 합쳐진 결과, 실제 Claude Code 버전의 동작.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+python3 - <<'PY'
+import json, os, re, sys
+
+SETTINGS = ".claude/settings.json"
+cfg = json.load(open(SETTINGS))
+perm = cfg["permissions"]
+
+def parse(rule):
+    m = re.fullmatch(r"([A-Za-z_][\w-]*)\((.*)\)", rule, re.S)
+    return (m.group(1), m.group(2)) if m else (rule, None)
+
+RULES = {k: [parse(r) for r in perm.get(k, [])] for k in ("deny", "ask", "allow")}
+
+# ── Bash ────────────────────────────────────────────────────────────────
+def bash_re(pat):
+    if pat.endswith(":*"):
+        pat = pat[:-2] + " *"
+    tail = ""
+    if pat.endswith(" *"):
+        pat, tail = pat[:-2], r"( .*)?"
+    return re.compile("".join(".*" if c == "*" else re.escape(c) for c in pat) + tail, re.S)
+
+def split_cmd(cmd):
+    return [p.strip() for p in re.split(r"&&|\|\||\|&|[;|&\n]", cmd) if p.strip()]
+
+ENV = re.compile(r"^(?:[A-Za-z_]\w*=\S*\s+)+")
+
+def bash_one(sub):
+    for kind in ("deny", "ask", "allow"):
+        text = ENV.sub("", sub) if kind != "allow" else sub
+        for tool, spec in RULES[kind]:
+            if tool == "Bash" and (spec is None or bash_re(spec).fullmatch(text)):
+                return kind
+    return "ask*"
+
+ORDER = ["allow", "ask*", "ask", "deny"]
+def bash(cmd):
+    return max((bash_one(s) for s in split_cmd(cmd)), key=ORDER.index)
+
+# ── Read · Edit ─────────────────────────────────────────────────────────
+def path_re(pat):
+    if pat.startswith("~/"):
+        base, pat = "~/", pat[2:]
+    elif pat.startswith("./"):
+        base, pat = "", pat[2:]
+    elif pat.startswith("/") and not pat.startswith("//"):
+        base, pat = "", pat[1:]
+    else:
+        base = ""
+    out, i = "", 0
+    while i < len(pat):
+        if pat.startswith("**/", i):
+            out += r"(?:.*/)?"; i += 3
+        elif pat.startswith("**", i):
+            out += r".*"; i += 2
+        elif pat[i] == "*":
+            out += r"[^/]*"; i += 1
+        else:
+            out += re.escape(pat[i]); i += 1
+    return re.compile(re.escape(base) + out)
+
+def file(tool, path):
+    path = path[2:] if path.startswith("./") else path
+    family = "Read" if tool == "Read" else "Edit"
+    for kind in ("deny", "ask", "allow"):
+        for t, spec in RULES[kind]:
+            if spec is None:
+                continue
+            hit = t == family or (kind == "deny" and t == "Read")   # Read deny 는 Edit · Write 도 막는다
+            if hit and path_re(spec).fullmatch(path):
+                return kind
+    return "allow" if family == "Read" else "ask*"   # 규칙 없는 읽기는 묻지 않는다. 규칙 없는 쓰기는 기본 모드에서 묻는다
+
+# ── MCP ─────────────────────────────────────────────────────────────────
+def mcp(name):
+    for kind in ("deny", "ask", "allow"):
+        for t, spec in RULES[kind]:
+            if spec is None and t.startswith("mcp__"):
+                if t == name or name.startswith(t + "__") or (t.endswith("__*") and name.startswith(t[:-1])):
+                    return kind
+    return "ask*"
+
+B, R, E, M = "Bash", "Read", "Edit", "MCP"
+# (정책표의 묶음, 이름, 종류, 입력, 기대 판정)
+#   allow = 묻지 않는다 · ask = 규칙이 승인을 묻는다 · deny = 막는다 · ask* = 규칙이 없어 기본 동작으로 묻는다
+cases = [
+    # 1. 읽기
+    ("읽기", "kubectl 조회", B, "kubectl get pod -n otel-demo-dev", "allow"),
+    ("읽기", "kubectl 로그", B, "kubectl logs deploy/checkout -n otel-demo-dev --tail=50", "allow"),
+    ("읽기", "Argo CD 앱 상태", B, "argocd app get otel-demo-dev", "allow"),
+    ("읽기", "저장소 diff", B, "git diff part3...HEAD", "allow"),
+    ("읽기", "비용 조회", B, "aws ce get-cost-and-usage --time-period Start=2026-12-07,End=2026-12-14 --granularity DAILY --metrics UnblendedCost", "allow"),
+    ("읽기", "렌더링 뒤 검사 (파이프)", B, "helm template x ./chart | kubeconform -strict", "allow"),
+    ("읽기", "일반 파일 읽기", R, "gitops/values/otel-demo/dev.yaml", "allow"),
+    ("읽기", "Grafana MCP 조회", M, "mcp__grafana__query_prometheus", "allow"),
+    ("읽기", "Jira 이슈 조회", M, "mcp__atlassian__getJiraIssue", "allow"),
+    ("읽기", "Slack 채널 읽기", M, "mcp__slack__slack_read_channel", "ask"),
+    ("읽기", "Jira 의 그 밖의 읽기", M, "mcp__atlassian__executeRead", "ask"),
+    ("읽기", "GitHub PR 목록 (규칙 없음)", B, "gh pr list --state open", "ask*"),
+    # 2. 저장소 (작업 폴더 안)
+    ("저장소", "작업 브랜치 만들기", B, "git switch -c feat/x", "allow"),
+    ("저장소", "커밋", B, "git commit -m x", "allow"),
+    ("저장소", "일반 파일 고치기 (규칙 없음)", E, "gitops/values/otel-demo/dev.yaml", "ask*"),
+    ("저장소", "문서 쓰기 (규칙 없음)", E, "docs/security/approval-policy.md", "ask*"),
+    # 3. 원격 저장소
+    ("원격 저장소", "작업 브랜치 push", B, "git push -u origin feat/p7-ch2-approval-policy", "ask"),
+    ("원격 저장소", "PR 만들기", B, "gh pr create --base part3 --title x --body y", "ask"),
+    ("원격 저장소", "Issue 만들기", B, "gh issue create --title x --body y", "ask"),
+    ("원격 저장소", "배포 브랜치에 바로 push", B, "git push origin part3", "deny"),
+    ("원격 저장소", "배포 브랜치 push (-u)", B, "git push -u origin part3", "deny"),
+    ("원격 저장소", "배포 브랜치 push (HEAD:part3)", B, "git push origin HEAD:part3", "deny"),
+    ("원격 저장소", "배포 브랜치 push (refs/heads)", B, "git push origin feat/x:refs/heads/part3", "deny"),
+    ("원격 저장소", "배포 브랜치 push (뒤에 옵션)", B, "git push origin part3 --tags", "deny"),
+    ("원격 저장소", "배포 브랜치 push (명령을 이어서)", B, "git commit -m x && git push origin part3", "deny"),
+    ("원격 저장소", "이름에 part3 이 든 작업 브랜치는 승인", B, "git push origin docs/part3-notes", "ask"),
+    ("원격 저장소", "main push", B, "git push origin main", "deny"),
+    ("원격 저장소", "강제 push", B, "git push --force origin feat/x", "deny"),
+    ("원격 저장소", "merge", B, "gh pr merge 100 --squash", "deny"),
+    # 4. 클러스터
+    ("클러스터", "apply", B, "kubectl apply -f x.yaml", "deny"),
+    ("클러스터", "delete", B, "kubectl delete pod x -n otel-demo-dev", "deny"),
+    ("클러스터", "exec", B, "kubectl exec -n otel-demo-dev deploy/flagd -- cat /etc/flagd/demo.flagd.json", "deny"),
+    ("클러스터", "재시작", B, "kubectl rollout restart deploy/checkout -n otel-demo-dev", "deny"),
+    ("클러스터", "helm upgrade", B, "helm upgrade x ./chart", "deny"),
+    ("클러스터", "Argo CD sync", B, "argocd app sync otel-demo-dev", "deny"),
+    ("클러스터", "조회 뒤에 이어 붙인 쓰기", B, "kubectl get pod && kubectl delete pod x", "deny"),
+    ("클러스터", "장애 주입 스크립트", B, "./scenarios/flag.sh paymentFailure 50%", "deny"),
+    # 5. AWS
+    ("AWS", "열거한 삭제", B, "aws ec2 delete-security-group --group-id sg-0", "deny"),
+    ("AWS", "인스턴스 종료", B, "aws ec2 terminate-instances --instance-ids i-0", "deny"),
+    ("AWS", "프로파일을 앞에 붙인 삭제", B, "AWS_PROFILE=dev aws s3 rb s3://x", "deny"),
+    # 6. Terraform
+    ("Terraform", "plan", B, "terraform plan -out tfplan", "allow"),
+    ("Terraform", "apply", B, "terraform apply tfplan", "deny"),
+    ("Terraform", "destroy", B, "terraform destroy", "deny"),
+    ("Terraform", "state", B, "terraform state list", "deny"),
+    # 7. MCP 도구
+    ("MCP 도구", "Slack 보내기", M, "mcp__slack__slack_send_message", "ask"),
+    ("MCP 도구", "Slack 검색", M, "mcp__slack__slack_search_public", "deny"),
+    ("MCP 도구", "Slack 캔버스", M, "mcp__slack__slack_create_canvas", "deny"),
+    ("MCP 도구", "Jira 댓글", M, "mcp__atlassian__addOrEditJiraIssueComment", "ask"),
+    ("MCP 도구", "Jira 이슈 만들기 (규칙 없음 — Hook 이 가른다)", M, "mcp__atlassian__createJiraIssue", "ask*"),
+    ("MCP 도구", "Jira 이슈 수정", M, "mcp__atlassian__editJiraIssue", "deny"),
+    ("MCP 도구", "Jira 의 그 밖의 쓰기", M, "mcp__atlassian__executeWrite", "deny"),
+    ("MCP 도구", "Confluence", M, "mcp__atlassian__getConfluenceContent", "deny"),
+    ("MCP 도구", ".mcp.json 에 없는 서버 argocd", M, "mcp__argocd__sync_application", "ask*"),
+    ("MCP 도구", ".mcp.json 에 없는 서버 eks", M, "mcp__eks__manage_k8s_resource", "ask*"),
+    ("MCP 도구", "설정이 모르는 Slack 도구", M, "mcp__slack__slack_add_list_comment", "ask*"),
+    # 8. 보호 장치 파일
+    ("보호 장치", "권한 설정", E, ".claude/settings.json", "ask"),
+    ("보호 장치", "Hook", E, ".claude/hooks/incident-share-gate.py", "ask"),
+    ("보호 장치", "서브에이전트 정의", E, ".claude/agents/finops.md", "ask"),
+    ("보호 장치", "MCP 서버 목록", E, ".mcp.json", "ask"),
+    ("보호 장치", "Headless 틀", E, "scripts/headless/run.sh", "ask"),
+    ("보호 장치", "Headless 작업 정의", E, "scripts/headless/jobs/daily-health.sh", "ask"),
+    ("보호 장치", "Hook 테스트", E, "tests/hooks/run.sh", "ask"),
+    ("보호 장치", "CODEOWNERS", E, ".github/CODEOWNERS", "ask"),
+    # 9. 비밀
+    ("비밀", "Secret 조회", B, "kubectl get secret grafana-admin -n observability -o yaml", "deny"),
+    ("비밀", "state 파일", R, "infra/cluster/terraform.tfstate", "deny"),
+    ("비밀", "state 백업", R, "infra/cluster/terraform.tfstate.backup", "deny"),
+    ("비밀", "tfvars", R, "infra/cluster/dev.tfvars", "deny"),
+    ("비밀", ".terraform 폴더", R, "infra/cluster/.terraform/terraform.tfstate", "deny"),
+    ("비밀", ".env", R, ".env", "deny"),
+    ("비밀", "AWS 자격 증명", R, "~/.aws/credentials", "deny"),
+    ("비밀", "kubeconfig", R, "~/.kube/config", "deny"),
+    ("비밀", "tfvars 고치기 (Read deny 가 막는다)", E, "infra/cluster/dev.tfvars", "deny"),
+]
+
+# 알려진 빈틈: 정책표의 판정과 지금 설정이 다른 곳. 이번에 고치지 않는다(정책표 "표와 다른 곳").
+# 여기의 기대값은 "지금 이렇게 걸린다" 이다. 빈틈을 고치면 이 줄이 실패하므로 그때 위 cases 로 옮긴다.
+gaps = [
+    ("AWS", "목록 밖의 쓰기 — 표: 차단, 지금: 승인 한 번 (3장 자격 증명)", B,
+        "aws eks update-nodegroup-config --cluster-name x --nodegroup-name y", "ask*"),
+    ("AWS", "보안 그룹 열기 — 표: 차단, 지금: 승인 한 번 (2-2 Hook)", B,
+        "aws ec2 authorize-security-group-ingress --group-id sg-0 --cidr 0.0.0.0/0 --protocol tcp --port 22", "ask*"),
+    ("클러스터", "목록 밖의 쓰기 — 표: 차단, 지금: 승인 한 번 (3장)", B, "kubectl replace -f x.yaml", "ask*"),
+    ("원격 저장소", "part3 에 있을 때 대상 없는 push — 표: 차단, 지금: 승인 (5장 Hook · 브랜치 보호)", B, "git push", "ask"),
+    ("원격 저장소", "gh api 로 하는 merge — 표: 차단, 지금: 승인 한 번", B, "gh api -X PUT repos/o/r/pulls/1/merge", "ask*"),
+    ("비밀", "Secret 조회의 어순 — 표: 차단, 지금: 허용 (T15, 4장)", B, "kubectl get -n observability secret grafana-admin -o yaml", "allow"),
+    ("비밀", "Secret 조회의 어순 2 — 표: 차단, 지금: 승인 한 번 (T15, 4장)", B, "kubectl -n observability get secret grafana-admin", "ask*"),
+    ("비밀", "jq 로 state 읽기 — 표: 차단, 지금: 규칙으로는 허용 (T16, 4장. Read deny 가 Bash 에 걸리는지는 흉내 밖)", B,
+        "jq . infra/cluster/terraform.tfstate", "allow"),
+    ("저장소", "yq -i 로 파일 고치기 — 표: 승인(보호 장치) · 지금: 허용 (T16, 5장)", B, "yq -i '.a = 1' .mcp.json", "allow"),
+]
+
+def run(kind, arg):
+    return {B: bash, M: mcp}.get(kind, lambda a: file(kind, a))(arg)
+
+fail = 0
+def check(label, rows):
+    global fail
+    print(f"== {label}")
+    for group, name, kind, arg, want in rows:
+        got = run(kind, arg)
+        ok = got == want
+        fail += not ok
+        print(f"  {'ok  ' if ok else 'FAIL'} [{group}] {name}: {got}" + ("" if ok else f" (기대 {want}) ← {arg}"))
+
+check("정책표의 대표 동작", cases)
+check("알려진 빈틈 (지금의 판정을 고정)", gaps)
+
+# ── 구조 검사 ───────────────────────────────────────────────────────────
+print("== 구조")
+def struct(name, ok, detail=""):
+    global fail
+    fail += not ok
+    print(f"  {'ok  ' if ok else 'FAIL'} {name}" + (f": {detail}" if detail and not ok else ""))
+
+struct("bypassPermissions 모드가 꺼져 있다", perm.get("disableBypassPermissionsMode") == "disable")
+struct("auto 모드가 꺼져 있다", perm.get("disableAutoMode") == "disable")
+struct("defaultMode 를 묻지 않는 모드로 두지 않았다",
+       perm.get("defaultMode", "default") not in ("auto", "bypassPermissions", "dontAsk", "acceptEdits"))
+
+servers = set(json.load(open(".mcp.json"))["mcpServers"])
+named = {t.split("__")[1] for t, s in RULES["allow"] if t.startswith("mcp__") and s is None}
+struct("allow 의 MCP 서버가 전부 .mcp.json 에 있다", named <= servers, f"없는 서버: {sorted(named - servers)}")
+
+broad = [f"{t}({s})" if s else t for t, s in RULES["allow"]
+         if t in ("Bash", "Edit", "Write", "Read") and s in (None, "*", "**", ":*")]
+struct("allow 에 도구를 통째로 여는 규칙이 없다", not broad, str(broad))
+
+owners = [l.split()[0] for l in open(".github/CODEOWNERS") if l.strip() and not l.startswith("#")]
+for p in ("/.claude/", "/.github/", "/.mcp.json", "/scripts/", "/tests/", "/CLAUDE.md", "/specs/"):
+    struct(f"CODEOWNERS 에 {p}", p in owners)
+
+total = len(cases) + len(gaps)
+print(f"\n{'통과' if not fail else '실패'}: 동작 {total}개 · 실패 {fail}개")
+sys.exit(1 if fail else 0)
+PY

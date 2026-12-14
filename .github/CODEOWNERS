@@ -7,3 +7,7 @@
 /CLAUDE.md                           @TeddySB2
 /specs/                              @TeddySB2
 /docs/requirements/                  @TeddySB2
+# 보호 장치: MCP 서버 목록, Headless 틀 · 게이트 스크립트, 규칙 · Hook · 알람 테스트 (docs/security/approval-policy.md)
+/.mcp.json                           @TeddySB2
+/scripts/                            @TeddySB2
+/tests/                              @TeddySB2

@@ -196,7 +196,7 @@ cases = [
 gaps = [
     ("AWS", "목록 밖의 쓰기 — 표: 차단, 지금: 승인 한 번 (3장 자격 증명)", B,
         "aws eks update-nodegroup-config --cluster-name x --nodegroup-name y", "ask*"),
-    ("AWS", "보안 그룹 열기 — 표: 차단, 지금: 승인 한 번 (2-2 Hook)", B,
+    ("AWS", "보안 그룹 열기 — 표: 차단, 규칙만으로는 승인 한 번. Hook sg-change-gate.py 가 막는다 (tests/gate)", B,
         "aws ec2 authorize-security-group-ingress --group-id sg-0 --cidr 0.0.0.0/0 --protocol tcp --port 22", "ask*"),
     ("클러스터", "목록 밖의 쓰기 — 표: 차단, 지금: 승인 한 번 (3장)", B, "kubectl replace -f x.yaml", "ask*"),
     ("원격 저장소", "part3 에 있을 때 대상 없는 push — 표: 차단, 지금: 승인 (5장 Hook · 브랜치 보호)", B, "git push", "ask"),

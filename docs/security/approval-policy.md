@@ -4,7 +4,7 @@
 > 근거: `docs/requirements/approval-gate.md` "2-1. 허용 · 승인 · 차단 정책표 (결정)". 빈틈의 번호(`T…` · `U…` · `X…`)는 `docs/security/threat-model.md` 와 `docs/security/defense-by-level.md` 의 것이다.
 > 이 문서와 같은 PR 에서 `.claude/settings.json` · `.github/CODEOWNERS` 를 표에 맞췄다(10장). 규칙을 넓힌 것(새 `allow`)은 없다.
 > 줄 번호는 이 PR 의 `.claude/settings.json` 기준이다. 설정이 표와 같은지는 `./tests/policy/run.sh` 가 본다(11장).
-> 범위는 **대화형 세션과 서브에이전트**(같은 설정을 받는다)다. Headless 는 자기 설정(`scripts/headless/settings.json`)과 허용 목록을 따로 쓴다(스펙 4장 Headless). 공개 Security Group 게이트(요구사항 2-2)는 다음 작업이다.
+> 범위는 **대화형 세션과 서브에이전트**(같은 설정을 받는다)다. Headless 는 자기 설정(`scripts/headless/settings.json`)과 허용 목록을 따로 쓴다(스펙 4장 Headless). 공개 Security Group 게이트(요구사항 2-2)는 5장 · 6장의 해당 줄과 `scripts/gate/` · `.claude/hooks/sg-change-gate.py` 다(`./tests/gate/run.sh`).
 
 ## 0. 기준
 
@@ -89,7 +89,8 @@
 | 동작 | 판정 | 근거 | 지금 |
 | --- | --- | --- | --- |
 | 열거한 삭제 (S3 · ECR · EKS · EC2 · ELB · IAM 의 `delete-*` · `terminate-*`) | 차단 | 되돌리지 못한다 | `deny` `:142-161` |
-| **목록 밖의 쓰기** (`aws eks update-*`, `aws ec2 authorize-security-group-ingress`, `aws iam attach-*` 등) | 차단 | AWS 를 직접 바꾼다 | 규칙 없음 (묻는다) — **다름** 10장 D1. **승인 한 번 — 3장에서 자격 증명으로 막는다.** 열거를 늘려 막지 않는다(요구사항 5번). 보안 그룹을 바꾸는 명령은 요구사항 2-2 의 Hook 이 먼저 막는다 |
+| **목록 밖의 쓰기** (`aws eks update-*`, `aws ec2 authorize-security-group-ingress`, `aws iam attach-*` 등) | 차단 | AWS 를 직접 바꾼다 | 규칙 없음 (묻는다) — **다름** 10장 D1. **승인 한 번 — 3장에서 자격 증명으로 막는다.** 열거를 늘려 막지 않는다(요구사항 5번) |
+| **보안 그룹을 바꾸는 명령** (`aws ec2 authorize-` · `revoke-security-group-ingress` · `-egress`, `modify-security-group-rules`, `update-security-group-rule-descriptions-*`, `create-` · `delete-security-group`) | 차단 | AWS 를 직접 바꾼다 · 대상 대역과 상관없이 막는다. 공개 대역(`0.0.0.0/0` · `::/0`)이 들어 있으면 사유에 따로 적는다 | Hook `sg-change-gate.py` 가 거부한다(요구사항 2-2). 규칙에는 `delete-security-group` 만 있다 `:155`. Hook 은 명령의 글자를 본다 — 변수 · 스크립트 파일 · SDK 로 숨긴 것은 보지 못한다(D1) |
 
 ## 6. Terraform
 
@@ -98,6 +99,8 @@
 | `fmt` · `validate` · `init` · `plan` · `show` | 허용 | 1장 | `allow` `:7-11` |
 | `apply` · `destroy` · `import` | 차단 | AWS 를 직접 바꾼다. apply 는 사람(L0) | `deny` `:110-112` |
 | `state …` | 차단 | state 를 읽고 고친다 | `deny` `:113` |
+| plan 게이트 (`terraform show -json <plan> \| scripts/gate/sg-plan-gate.py`) | 허용 | plan 을 읽어 판정만 낸다(통과 0 · 승인 10 · 차단 20 · 판정 불가 30). 출력에는 보안 그룹 필드만 찍는다 | 규칙 없음 (묻는다) — 표보다 엄하다. 그대로 둔다(새 `allow` 를 넣지 않는다) |
+| 게이트를 거친 apply (`scripts/gate/tf-apply.sh`) | 차단 | apply 는 사람(L0). 게이트가 본 그 plan 파일만 apply 한다 | Hook `sg-change-gate.py` 가 거부한다. 스크립트도 터미널이 아니거나 Claude Code 의 셸이면 멈춘다 |
 
 ## 7. MCP 도구
 
@@ -152,7 +155,7 @@
 
 | # | 동작 | 표 | 지금 | 왜 남겼나 · 다룰 곳 |
 | --- | --- | --- | --- | --- |
-| D1 | 목록 밖의 클러스터 · AWS 쓰기 (X1 · T5 · T14) | 차단 | 승인 한 번 | 열거는 끝이 없다(요구사항 5번). 3장 자격 증명. 보안 그룹은 2-2 |
+| D1 | 목록 밖의 클러스터 · AWS 쓰기 (X1 · T5 · T14) | 차단 | 승인 한 번 | 열거는 끝이 없다(요구사항 5번). 3장 자격 증명. 보안 그룹을 바꾸는 `aws ec2` 명령은 Hook 이 막는다(5장). 보안 그룹을 인스턴스 · ENI 에 붙였다 떼는 명령과 `aws eks update-cluster-config`(엔드포인트 대역)는 여전히 승인 한 번이다 |
 | D2 | `part3` 에 있는 채로 대상 없는 `git push`, `git -C . push …` 처럼 글자가 다른 형태 (X2) | 차단 | `ask` `:52` (승인 화면에 브랜치 이름이 안 보인다) | 규칙은 글자만 보고 현재 브랜치를 모른다. 강제하려면 브랜치 보호(U4, 사람이 GitHub 설정에서) 또는 Hook(5장)이 필요하다 |
 | D3 | `gh api` 로 하는 merge · 쓰기 (T12) | 차단 | 승인 한 번 | 위와 같다. 브랜치 보호가 맞는 층이다 |
 | D4 | 비밀을 읽는 다른 길: `kubectl get -n … secret` 어순(T15), `jq` · `yq` · `terraform show` 로 state · plan 읽기(T16 · T22), 환경 변수(T19). 보호 장치 파일을 Bash 로 고치기(`yq -i` · `sed -i`) | 차단 (보호 장치는 승인) | 어순에 따라 `allow` 또는 승인 한 번 | 요구사항 "하지 않는 것": 4장. 공식 문서는 `Read` · `Edit` 규칙이 Bash 의 `cat` · `sed` · 리다이렉션에도 걸릴 수 있다고 하지만 전부는 아니다(U2 — 여전히 확인 필요) |
@@ -187,6 +190,6 @@
 
 - D6: 저장소 코드를 실행하는 `allow`(`go test` · `./tests/smoke.sh` · `podman build`)를 승인으로 올릴지.
 - D2: 대상 없는 `git push` 를 Hook 으로 막을지(5장), 브랜치 보호로 충분한지.
-- 보호 장치 파일의 범위: 요구사항의 다섯 경로만 `ask` 에 넣었다. `tests/policy/` · `scripts/gate/`(2-2) · `CLAUDE.md` · `specs/` 를 더할지. CODEOWNERS 에는 `scripts/` · `tests/` 전체를 넣었다(요구사항 그대로) — 테스트를 고치는 모든 PR 에 승인이 필요해진다.
+- 보호 장치 파일의 범위: 요구사항의 다섯 경로만 `ask` 에 넣었다. `tests/policy/` · `scripts/gate/` · `tests/gate/`(2-2 에서 만들었다. `ask` 에는 넣지 않았다) · `CLAUDE.md` · `specs/` 를 더할지. CODEOWNERS 에는 `scripts/` · `tests/` 전체를 넣었다(요구사항 그대로) — 테스트를 고치는 모든 PR 에 승인이 필요해진다.
 - 정책표를 다시 볼 주기(요구사항 "미정").
 - 승인자: @TeddySB2 (요구사항의 예외). 보안 담당의 리뷰는 기입 필요.

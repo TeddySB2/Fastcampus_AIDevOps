@@ -3,7 +3,7 @@
 > 상태: 초안 (2026-12-13 · Claude 가 규칙과 코드를 읽어 작성, 요청 @TeddySB2). 보안 담당의 리뷰 전이다.
 > 근거: `docs/requirements/ai-ops-safety.md` "위협 모델 (결정)". 위임 수준(L0 ~ L4)은 `docs/requirements/automation.md:13-21` 의 정의를 그대로 쓴다.
 > 이 문서는 **적기만 한다**. 권한 · Hook · IAM · 설정은 바꾸지 않았고, 우회가 되는지 실제로 시도하지 않았다(메모 "하지 않는 것"). 빈틈은 규칙과 코드의 글자를 읽어서 찾은 것이다.
-> 짝이 되는 문서: 위임 수준별 방어 체계(`docs/security/defense-by-level.md`)는 다음 작업이다. 이 문서의 위협 번호(T1 …)를 거기서 가리킨다.
+> 짝이 되는 문서: 위임 수준별 방어 체계(`docs/security/defense-by-level.md`). 이 문서의 위협 번호(T1 …)를 거기서 가리킨다.
 
 ## 0. 읽는 법
 
@@ -206,7 +206,7 @@
 | 4장 프롬프트 밖 Secret | T15 · T16 · T19 · T20 · T21 · T22 |
 | 5장 가드레일 코드 | T1 · T3 · T9 · T10 · T13 · T14 · T15 · T16 · T17 · T20 · T23 · T24 · T25 · T26 · T27 · T28 · T29 · T30 |
 
-위임 수준(L1 ~ L4)마다 어느 층이 있어야 하고 L3 를 열기 전에 무엇을 어떤 순서로 채울지는 `docs/security/defense-by-level.md`(다음 작업)에 적는다.
+위임 수준(L1 ~ L4)마다 어느 층이 있어야 하고 L3 를 열기 전에 무엇을 어떤 순서로 채울지는 `docs/security/defense-by-level.md` 에 적는다.
 
 ## 7. 사람이 정할 것
 

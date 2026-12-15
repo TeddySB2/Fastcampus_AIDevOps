@@ -511,3 +511,23 @@ git add docs/requirements && git commit -m "docs: 승인 게이트 요구사항"
 | --- | --- | --- |
 | 2-1 | `p7-ch2-start` | 1장 결과(`docs/security/threat-model.md` · `defense-by-level.md`) + 요구사항 `docs/requirements/approval-gate.md`. 정책표 없음 |
 | 2-2 | `p7-ch2-2-start` | 2-1 결과: `docs/security/approval-policy.md`, 정책표에 맞춘 `.claude/settings.json`, `tests/policy/`. 게이트 없음 |
+
+## Part 7 3장 준비 (에이전트를 위한 IAM: 조회 · 계획 · 변경 분리 · 행위 감사와 추적)
+
+**미리 정해 둔 내용과 시작 상태**
+
+```bash
+git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p7-*:refs/tags/p7-*'
+git switch part3 && git pull origin part3
+git restore --source p7-ch3-start -- docs/requirements/agent-iam.md
+git add docs/requirements && git commit -m "docs: 에이전트 IAM 요구사항" && git push origin part3
+```
+
+- 3-1 은 Terraform 으로 Claude 전용 역할 둘(조회 · 계획)을 만든다. apply 는 사람이 한다(IAM 생성 권한이 있는 사람의 자격 증명).
+- apply 뒤 사람이 맥에서 한 번: `~/.aws/config` 에 프로파일 두 개(`claude-read` · `claude-plan`)와 Claude 용 kubeconfig 컨텍스트를 만든다. 방법은 3-1 결과 문서에 있다. Claude 는 `~/.aws` · `~/.kube` 를 읽지 않는다.
+- 3-2 의 CloudTrail 조회는 몇 분 늦게 들어온다. 시연에서는 기다리거나 미리 만든 기록을 쓴다.
+
+| 클립 | 태그 | 상태 |
+| --- | --- | --- |
+| 3-1 | `p7-ch3-start` | 2장 결과(정책표 · 공개 SG 게이트) + 요구사항 `docs/requirements/agent-iam.md`. Claude 전용 역할 없음 |
+| 3-2 | `p7-ch3-2-start` | 3-1 결과: 역할 둘 · EKS 읽기 접근 항목 · 프로파일 설정 문서. 행위 기록 없음 |

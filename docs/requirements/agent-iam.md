@@ -41,21 +41,24 @@
 
 **답해야 할 질문**: 어떤 변경 · 조회가 있었을 때, 그게 사람인지 Claude 인지, Claude 라면 어느 세션이 무엇을 실행했고 결과가 무엇이었는지.
 
-**기록은 세 군데에 남긴다** — 새로 만드는 것은 첫째뿐이다.
+**기록은 세 군데에 남는다.** CloudTrail · EKS 감사 로그는 이미 있고, Claude Code 쪽은 **새로 만들지 않고 Claude Code 의 기본 기능(OpenTelemetry 이벤트)을 쓴다**. (2026-12-15 변경: 처음에는 Hook 으로 기록을 새로 만들기로 했으나, 공식 문서가 OpenTelemetry 이벤트를 Claude Code 활동의 감사 데이터 원천으로 든다. 실무에서도 이것을 중앙으로 모은다.)
 
 | 어디 | 무엇이 남나 | 누구 이름으로 |
 | --- | --- | --- |
-| Claude Code 쪽 기록 (Hook) — **새로** | 세션 ID · 시각 · 도구 · 명령(또는 MCP 도구와 입력) · 결과(성공 · 실패) | Claude Code 세션 |
 | AWS CloudTrail (이미 있다) | AWS API 호출 | 맡은 역할 · 세션 이름 `claude-code` |
-| EKS 감사 로그 (이미 켜져 있다, 7일) | 클러스터 API 호출 | 조회 역할 |
+| EKS 감사 로그 (이미 켜져 있다, 7일) | 클러스터 API 호출 | 조회 역할 · 세션 이름 |
+| Claude Code OpenTelemetry 이벤트 (기본 기능) | 도구 호출 · 허용 / 거절(누가 정했나) · 결과 | Claude 계정 · `session.id` |
 
-- Hook 기록은 도구가 실행된 뒤(PostToolUse)에 한 줄씩 남긴다. 거부된 호출도 남길 수 있으면 남긴다(어떤 Hook 이벤트로 되는지는 공식 문서에서 확인한다).
-- 기록에 비밀이 남지 않게 한다: 토큰 · 이메일 · 카드번호 형태는 가린다(`incident-share-gate.py` 의 검사와 같은 형태 목록을 쓴다).
-- 기록 위치는 저장소 안의 Git 에 올리지 않는 폴더로 한다. Headless 감사 로그(`.headless/`)와 같은 형식이면 좋다.
-- **세 기록을 한 시간축으로 잇는 방법**을 문서(`docs/security/agent-audit.md`)에 적는다: 시각 범위를 주면 Hook 기록 · CloudTrail(`claude-code` 세션) · EKS 감사 로그에서 Claude 의 호출을 찾아 시각순으로 보이는 절차. 스크립트로 만들어도 된다(읽기만).
-- 조회 역할에 CloudTrail 조회 · 로그 조회 권한이 필요하면 3-1 의 역할에 더한다(읽기만).
+**이번에는 문서까지다** — `docs/security/agent-audit.md`:
 
-**확인한다**: 이 세션에서 Claude 가 몇 가지 조회(AWS 하나 · kubectl 하나)를 하고, 그 호출을 세 기록에서 각각 찾아 같은 시각 · 같은 신원으로 이어지는지 본다. CloudTrail 은 몇 분 늦게 들어온다 — 기다려서 본다.
+- 세 기록에서 무엇을 어디서 보는지, 실제 기록(3-1 촬영 때의 CloudTrail · EKS 감사 로그)으로 보인다.
+- 왜 Claude Code 쪽 기록이 필요한지: CloudTrail 은 역할 · 세션 이름까지만 보여 주고, AWS 밖의 일과 실행 전에 막힌 시도는 남지 않는다.
+- Claude Code 에 이미 있는 기록 기능(로컬 세션 기록 · OpenTelemetry · Compliance API)과 고른 이유.
+- 켤 때의 설계(관리 설정 → OTLP → 수집처 → 로그 저장소)와 정할 것.
+- 세 기록을 시각 · 신원으로 잇는 절차(사람이 한다).
+- 실무에서 쓰는 곳(사고 조사 · 이상 탐지 · 권한 규칙 다듬기 · 감사 대응 · 사용량).
+
+**하지 않는다**: OpenTelemetry 내보내기를 켜는 것, Hook 기록 · 추적 스크립트를 만드는 것, 조회 역할에 CloudTrail · 로그 조회 권한을 더하는 것. 셋 다 아래 "미정" 이 정해진 뒤 별도 작업이다.
 
 ## 하지 않는 것 (결정)
 
@@ -70,3 +73,5 @@
 - 역할을 맡을 때 MFA 를 요구할지.
 - 기록의 보관 기간과 위치(`docs/requirements/automation.md` 미정과 같은 질문).
 - CloudTrail 을 S3 로 오래 보관할지(지금은 기본 90일 조회만).
+- Claude Code OpenTelemetry 이벤트의 수집처(지금의 Collector · Loki 에 섞을지), 보관 기간, 명령 내용(`OTEL_LOG_TOOL_DETAILS`)을 켤지와 가림.
+- 조회 역할에 CloudTrail · 로그 조회 권한을 더해 Claude 에게 추적을 맡길지.

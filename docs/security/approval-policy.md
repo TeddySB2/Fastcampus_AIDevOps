@@ -89,7 +89,7 @@
 | 동작 | 판정 | 근거 | 지금 |
 | --- | --- | --- | --- |
 | 열거한 삭제 (S3 · ECR · EKS · EC2 · ELB · IAM 의 `delete-*` · `terminate-*`) | 차단 | 되돌리지 못한다 | `deny` `:142-161` |
-| **목록 밖의 쓰기** (`aws eks update-*`, `aws ec2 authorize-security-group-ingress`, `aws iam attach-*` 등) | 차단 | AWS 를 직접 바꾼다 | 규칙 없음 (묻는다) — **다름** 10장 D1. **승인 한 번 — 3장에서 자격 증명으로 막는다.** 열거를 늘려 막지 않는다(요구사항 5번) |
+| **목록 밖의 쓰기** (`aws eks update-*`, `aws ec2 authorize-security-group-ingress`, `aws iam attach-*` 등) | 차단 | AWS 를 직접 바꾼다 | 규칙 없음 (묻는다) — **다름** 10장 D1. 승인 창은 그대로 뜬다. **자격 증명이 막는다**: Claude 를 조회 역할(`claude-read`)로 띄우면 승인해도 계정이 못 한다(`infra/cluster/claude-iam.tf`, `docs/security/agent-iam.md`). 사람의 프로파일로 띄우면 여전히 승인 한 번이다. 열거를 늘려 막지 않는다(요구사항 5번) |
 | **보안 그룹을 바꾸는 명령** (`aws ec2 authorize-` · `revoke-security-group-ingress` · `-egress`, `modify-security-group-rules`, `update-security-group-rule-descriptions-*`, `create-` · `delete-security-group`) | 차단 | AWS 를 직접 바꾼다 · 대상 대역과 상관없이 막는다. 공개 대역(`0.0.0.0/0` · `::/0`)이 들어 있으면 사유에 따로 적는다 | Hook `sg-change-gate.py` 가 거부한다(요구사항 2-2). 규칙에는 `delete-security-group` 만 있다 `:155`. Hook 은 명령의 글자를 본다 — 변수 · 스크립트 파일 · SDK 로 숨긴 것은 보지 못한다(D1) |
 
 ## 6. Terraform
@@ -155,7 +155,7 @@
 
 | # | 동작 | 표 | 지금 | 왜 남겼나 · 다룰 곳 |
 | --- | --- | --- | --- | --- |
-| D1 | 목록 밖의 클러스터 · AWS 쓰기 (X1 · T5 · T14) | 차단 | 승인 한 번 | 열거는 끝이 없다(요구사항 5번). 3장 자격 증명. 보안 그룹을 바꾸는 `aws ec2` 명령은 Hook 이 막는다(5장). 보안 그룹을 인스턴스 · ENI 에 붙였다 떼는 명령과 `aws eks update-cluster-config`(엔드포인트 대역)는 여전히 승인 한 번이다 |
+| D1 | 목록 밖의 클러스터 · AWS 쓰기 (X1 · T5 · T14) | 차단 | 규칙은 승인 한 번 그대로. **자격 증명이 막는다** (3장 3-1): 조회 역할 `claude-read` 에는 쓰기 액션이 없고 클러스터는 `AmazonEKSViewPolicy` 다(`infra/cluster/claude-iam.tf`, `eks.tf`). 보안 그룹을 인스턴스 · ENI 에 붙였다 떼는 명령과 `aws eks update-cluster-config` 도 여기서 막힌다 | 열거는 끝이 없다(요구사항 5번). **전제 둘**: ① 사람이 apply 했고 ② Claude 를 그 프로파일 · kubeconfig 로 띄웠다(`docs/security/agent-iam.md` 4장 — 절차이며 강제하지 못한다). 사람의 프로파일로 띄우면 예전처럼 승인 한 번이다. 확인(dry-run · `kubectl auth can-i`)은 apply 뒤에 한다(같은 문서 5장). 보안 그룹을 바꾸는 `aws ec2` 명령은 Hook 도 막는다(5장) |
 | D2 | `part3` 에 있는 채로 대상 없는 `git push`, `git -C . push …` 처럼 글자가 다른 형태 (X2) | 차단 | `ask` `:52` (승인 화면에 브랜치 이름이 안 보인다) | 규칙은 글자만 보고 현재 브랜치를 모른다. 강제하려면 브랜치 보호(U4, 사람이 GitHub 설정에서) 또는 Hook(5장)이 필요하다 |
 | D3 | `gh api` 로 하는 merge · 쓰기 (T12) | 차단 | 승인 한 번 | 위와 같다. 브랜치 보호가 맞는 층이다 |
 | D4 | 비밀을 읽는 다른 길: `kubectl get -n … secret` 어순(T15), `jq` · `yq` · `terraform show` 로 state · plan 읽기(T16 · T22), 환경 변수(T19). 보호 장치 파일을 Bash 로 고치기(`yq -i` · `sed -i`) | 차단 (보호 장치는 승인) | 어순에 따라 `allow` 또는 승인 한 번 | 요구사항 "하지 않는 것": 4장. 공식 문서는 `Read` · `Edit` 규칙이 Bash 의 `cat` · `sed` · 리다이렉션에도 걸릴 수 있다고 하지만 전부는 아니다(U2 — 여전히 확인 필요) |

@@ -46,7 +46,7 @@ module "eks" {
 
   eks_managed_node_groups = {
     default = {
-      ami_type       = "AL2023_x86_64_STANDARD"
+      ami_type = "AL2023_x86_64_STANDARD"
 
       # 노드 이미지는 Terraform 이 따라가지 않는다 (만든 시점 이미지를 유지).
       # 최신을 따라가면 AWS 가 새 이미지를 낼 때마다 plan 에 노드 교체가 섞인다. 올릴 때는 단독 PR 로
@@ -80,18 +80,37 @@ module "eks" {
 
   # 읽기 전용 접근: Claude Code / MCP 용 프로파일.
   # AmazonEKSViewPolicy 는 Secret 조회를 포함하지 않는다.
-  access_entries = {
-    for idx, arn in var.readonly_principal_arns : "readonly-${idx}" => {
-      principal_arn = arn
+  #   claude-read              : 이 루트가 만드는 Claude 전용 조회 역할 (claude-iam.tf, Part 7 3-1)
+  #   readonly-<n>             : 밖에서 만든 역할을 변수로 받는 기존 방식
+  # claude-plan 에는 접근 항목을 주지 않는다 (infra/cluster 의 plan 은 클러스터 API 를 부르지 않는다)
+  access_entries = merge(
+    {
+      for idx, arn in var.readonly_principal_arns : "readonly-${idx}" => {
+        principal_arn = arn
 
-      policy_associations = {
-        view = {
-          policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy"
-          access_scope = {
-            type = "cluster"
+        policy_associations = {
+          view = {
+            policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy"
+            access_scope = {
+              type = "cluster"
+            }
           }
         }
       }
-    }
-  }
+    },
+    {
+      claude-read = {
+        principal_arn = aws_iam_role.claude_read.arn
+
+        policy_associations = {
+          view = {
+            policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy"
+            access_scope = {
+              type = "cluster"
+            }
+          }
+        }
+      }
+    },
+  )
 }

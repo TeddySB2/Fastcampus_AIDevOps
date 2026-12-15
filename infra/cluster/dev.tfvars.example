@@ -11,6 +11,13 @@ endpoint_public_access_cidrs = ["203.0.113.10/32"]
 # Claude Code 가 쓰는 읽기 전용 역할 (아직 없으면 [] 로 비워 둔다)
 readonly_principal_arns = ["arn:aws:iam::123456789012:role/ai-devops-readonly"]
 
+# Claude 전용 역할(claude-read · claude-plan)을 맡을 수 있는 사람(관리자)의 IAM 역할 · 사용자 ARN.
+# 본인 것은 aws sts get-caller-identity 로 확인한다 (SSO 면 세션 ARN 이 아니라 IAM 의 역할 ARN 을 넣는다)
+claude_trusted_principal_arns = ["arn:aws:iam::123456789012:role/REPLACE_ME-admin"]
+
+# state 버킷 이름 (backend.hcl 의 bucket 과 같은 값). claude-plan 이 state 를 읽는 데 쓴다
+tfstate_bucket = "REPLACE_ME-tfstate-bucket"
+
 github_repository = "TeddySB2/Fastcampus_AIDevOps"
 
 # 기존 VPC 를 재사용할 때

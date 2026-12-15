@@ -91,6 +91,28 @@ variable "readonly_principal_arns" {
 }
 
 # ---------------------------------------------------------------------------
+# Claude 전용 역할 (claude-iam.tf, Part 7 3-1)
+# ---------------------------------------------------------------------------
+variable "claude_trusted_principal_arns" {
+  description = "claude-read · claude-plan 역할을 맡을 수 있는 사람(관리자)의 IAM 역할 · 사용자 ARN. 커밋하지 않는 dev.tfvars 로 넣는다. SSO 면 AWSReservedSSO_… 역할의 ARN(경로 포함)"
+  type        = list(string)
+
+  # 계정 전체(root) · 와일드카드는 받지 않는다: "이 계정의 사람(관리자)만"
+  validation {
+    condition = length(var.claude_trusted_principal_arns) > 0 && alltrue([
+      for a in var.claude_trusted_principal_arns : can(regex("^arn:aws:iam::[0-9]{12}:(role|user)/[^*]+$", a))
+    ])
+    error_message = "claude_trusted_principal_arns 에는 IAM 역할 · 사용자의 ARN 을 하나 이상 넣는다. root · 와일드카드는 허용하지 않는다."
+  }
+}
+
+variable "tfstate_bucket" {
+  description = "이 루트의 state 버킷 이름 (backend.hcl 의 bucket 과 같은 값). claude-plan 이 state 를 읽는 데만 쓴다. null 이면 claude-plan 은 state 를 읽지 못한다"
+  type        = string
+  default     = null
+}
+
+# ---------------------------------------------------------------------------
 # 노드
 # ---------------------------------------------------------------------------
 variable "node_instance_types" {

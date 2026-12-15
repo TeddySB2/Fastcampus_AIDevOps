@@ -27,3 +27,13 @@ output "vpc_id" {
 output "configure_kubectl" {
   value = "aws eks update-kubeconfig --region ${var.region} --name ${module.eks.cluster_name} --alias ${module.eks.cluster_name}"
 }
+
+output "claude_read_role_arn" {
+  description = "~/.aws/config 의 [profile claude-read] role_arn 에 넣는다 (docs/security/agent-iam.md)"
+  value       = aws_iam_role.claude_read.arn
+}
+
+output "claude_plan_role_arn" {
+  description = "~/.aws/config 의 [profile claude-plan] role_arn 에 넣는다 (docs/security/agent-iam.md)"
+  value       = aws_iam_role.claude_plan.arn
+}

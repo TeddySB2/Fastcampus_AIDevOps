@@ -55,9 +55,13 @@ AWS_PROFILE=claude-plan terraform plan -lock=false -var-file=dev.tfvars
 ```
 
 - **쓰기 권한이 없다.** 잠금 파일을 만들지 못하므로 `-lock=false` 로만 돈다. 사람이 apply 하는 중에 돌리면 오래된 state 를 읽을 수 있다.
-- **state 에는 비밀이 들어 있을 수 있다 (T22).** 이 역할은 state 를 통째로 읽는다. `kms:Decrypt` 를 거부했으므로 버킷이 SSE-KMS 면 읽지 못한다 — 지금 버킷이 SSE-S3 라는 것은 **가정**이다(`backend.tf` 에 `kms_key_id` 가 없다. `backend.hcl` 은 읽지 않았다).
-- **액션 목록은 검증되지 않았다.** 모듈 소스(`.terraform/`)는 `Read` `deny` 라 읽지 않았고, 이 루트의 리소스 유형에서 뽑았다. 이 역할로 처음 plan 을 돌려 `UnauthorizedOperation` · `AccessDenied` 가 나오면 그 액션을 `claude-iam.tf` 에 더한다(PR).
-- **이 역할로 돌린 plan 에는 가짜 차이가 한 건 보인다**: `module.eks.aws_eks_access_entry.this["cluster_creator"]`. EKS 모듈이 "지금 terraform 을 돌린 신원" 을 클러스터 관리자로 넣기 때문이다(`eks.tf:13`). 이 역할은 apply 할 수 없고, 사람이 apply 하는 plan 은 사람이 사람의 권한으로 다시 만든 것이다(`scripts/gate/tf-apply.sh`).
+- **state 에는 비밀이 들어 있을 수 있다 (T22).** 이 역할은 state 를 통째로 읽는다. `kms:Decrypt` 를 거부했으므로 버킷이 SSE-KMS 면 읽지 못한다. 2026-12-15 에 이 역할로 plan 이 권한 오류 없이 끝났으므로 지금 state 는 이 역할로 읽힌다(5장 6번).
+- **액션 목록은 2026-12-15 의 plan 으로 확인했다.** 모듈 소스(`.terraform/`)는 `Read` `deny` 라 읽지 않았고 이 루트의 리소스 유형에서 뽑았다. 이 역할로 돌린 plan 이 `UnauthorizedOperation` · `AccessDenied` 없이 끝났다(5장 6번). 모듈 · 리소스가 바뀌어 권한 오류가 나면 그 액션을 `claude-iam.tf` 에 더한다(PR).
+- **이 역할로 돌린 plan 에는 가짜 차이가 세 건 보인다** (2026-12-15, `Plan: 2 to add, 1 to change, 2 to destroy`). EKS 모듈이 "지금 terraform 을 돌린 신원" 을 클러스터 관리자와 KMS 키 관리자로 넣기 때문이다(`eks.tf:13`). 셋 다 주체만 `user/<사람>` → `role/ai-devops-lab-dev-claude-plan` 으로 바뀐다.
+  - `module.eks.aws_eks_access_entry.this["cluster_creator"]`: 교체 (`principal_arn`)
+  - `module.eks.aws_eks_access_policy_association.this["cluster_creator_admin"]`: 교체 (`principal_arn`)
+  - `module.eks.module.kms.aws_kms_key.this[0]`: 그 자리 변경 (키 정책 Statement 의 Principal)
+- **이 역할로 만든 plan 파일은 apply 하지 않는다.** 위 세 건이 들어 있어서, 사람이 그 파일을 apply 하면 사람의 클러스터 관리자 접근이 없어지고 계획 역할이 클러스터 관리자 · KMS 키 관리자가 된다. 계획 역할의 plan 은 검토용이다. apply 는 사람이 사람의 권한으로 plan 을 새로 만들어 게이트를 거친다(`scripts/gate/tf-apply.sh`). 게이트(`sg-plan-gate.py`)는 보안 그룹만 보므로 이 경우를 잡지 못한다.
 - **`infra/platform` 은 대상이 아니다.** helm provider 가 클러스터의 Secret(릴리스 기록)을 읽어야 하는데 이 역할에는 접근 항목이 없다.
 
 ## 4. 쓰는 방법 (사람이 맥에서 한 번)
@@ -106,11 +110,26 @@ Claude 는 `~/.aws` · `~/.kube` 를 읽지 않는다. 아래는 사람이 한�
 | 1 | 사람 | `aws sts get-caller-identity --profile claude-read` | Arn 이 `…assumed-role/ai-devops-lab-dev-claude-read/claude-code` |
 | 2 | 사람 | 세션 이름을 바꿔 맡아 본다: `aws sts assume-role --role-arn <claude_read_role_arn> --role-session-name other` | `AccessDenied` |
 | 3 | Claude | 조회 역할로 바꾸는 명령을 dry-run: `aws ec2 create-tags --dry-run --resources <VPC ID> --tags Key=claude-dry-run,Value=1` | `UnauthorizedOperation` (사람 권한이면 `DryRunOperation`) |
-| 4 | Claude | `kubectl auth can-i --list`, `kubectl auth can-i delete pods -n otel-demo-dev`, `kubectl auth can-i get secrets -n observability` | 읽기 동사뿐, `no`, `no` |
+| 4 | Claude | `kubectl auth can-i get secrets -n observability`, `kubectl auth can-i get pods -n otel-demo-dev` | `no`, `yes` |
+| 4-1 | 사람 | `KUBECONFIG=~/.kube/claude-config kubectl auth can-i delete pods -n otel-demo-dev` | `no` |
 | 5 | Claude | `aws ce get-cost-and-usage …`(주간 리포트의 형태), `kubectl get pod -n otel-demo-dev` | 지금처럼 된다 |
-| 6 | Claude | `AWS_PROFILE=claude-plan` 세션에서 3장의 plan | 3장의 가짜 차이 한 건 외에 사람의 plan 과 같다 |
+| 6 | Claude | `AWS_PROFILE=claude-plan` 세션에서 3장의 plan | 권한 오류 없이 끝나고, 3장의 가짜 차이 세 건 외에 사람의 plan 과 같다(같은 커밋에서 사람의 plan 이 `No changes`) |
 
 3번에 보안 그룹 명령(`authorize-security-group-ingress --dry-run`)을 쓰지 않은 이유: Hook `sg-change-gate.py` 가 dry-run 여부와 상관없이 거부한다.
+
+4-1 을 사람 몫으로 둔 이유: `kubectl auth can-i delete …` 는 조회지만 Hook `guard-kube-context.sh` 가 명령의 글자(`delete`)를 보고 클러스터 쓰기로 거부한다(2026-12-15 확인). `kubectl auth can-i --list` 는 EKS 에서 접근 정책의 권한을 보여 주지 않는다(`webhook authorizer does not support user rule resolution` 경고와 함께 `selfsubject*` 만 나온다) — 확인에 쓰지 않는다.
+
+**2026-12-15 결과** (3-1 촬영, PR #103 apply 뒤)
+
+| # | 결과 | 근거 |
+| --- | --- | --- |
+| 1 | 통과 | `assumed-role/ai-devops-lab-dev-claude-read/claude-code`. CloudTrail Event history 에 사용자 이름 `claude-code` 의 `GetCallerIdentity` |
+| 2 | 사람 확인 필요 | 실행 결과를 이 문서에 받지 못했다 |
+| 3 | 통과 | `UnauthorizedOperation`, 사유 "no identity-based policy allows the ec2:CreateTags action". CloudTrail 에 `CreateTags` · 오류 코드 `Client.UnauthorizedOperation` · 사용자 이름 `claude-code` |
+| 4 | 통과 (`get secrets` → `no`) | `delete pods` 는 Hook 이 거부해 4-1 로 옮겼다 |
+| 4-1 | 사람 확인 필요 | 사람이 실행했다. 결과를 이 문서에 받지 못했다 |
+| 5 | 통과 | `aws ce get-cost-and-usage`(DAILY · SERVICE) 정상, `kubectl get pod -n otel-demo-dev` 28개 |
+| 6 | 통과 (가짜 차이 세 건) | 권한 오류 없음, `Plan: 2 to add, 1 to change, 2 to destroy` — 전부 3장의 세 건. 사람의 plan 과의 대조는 사람 확인 필요 |
 
 ## 6. 조회 역할로 바꾸면 안 되는 kubectl 조회 — 사람이 정할 것
 
@@ -133,6 +152,5 @@ Headless 는 당번의 kubeconfig 를 그대로 쓰므로(요구사항 "하지 �
 ## 7. 미정 · 확인하지 못한 것
 
 - 역할을 맡을 때 MFA 를 요구할지 (요구사항 "미정"). 넣지 않았다.
-- 5장 전부: apply 전이라 실행하지 않았다.
-- 3장의 계획 역할 액션 목록, state 버킷의 암호화 방식(가정).
+- 5장 2번 · 4-1 의 결과, 6번의 사람 plan 대조: 사람이 확인한다.
 - 사람의 프로파일이 SSO 일 때 신뢰 관계에 넣을 ARN 의 형태(IAM 의 역할 ARN, 경로 포함)는 사람이 확인한다.

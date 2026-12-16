@@ -530,4 +530,25 @@ git add docs/requirements && git commit -m "docs: 에이전트 IAM 요구사항"
 | 클립 | 태그 | 상태 |
 | --- | --- | --- |
 | 3-1 | `p7-ch3-start` | 2장 결과(정책표 · 공개 SG 게이트) + 요구사항 `docs/requirements/agent-iam.md`. Claude 전용 역할 없음 |
-| 3-2 | `p7-ch3-2-start` | 3-1 결과: 역할 둘 · EKS 읽기 접근 항목 · 프로파일 설정 문서. 행위 기록 없음 |
+| 3-2 | `p7-ch3-2-start` | 3-1 결과: 역할 둘 · EKS 읽기 접근 항목 · 프로파일 설정 문서. 3-2 는 시연 없이 문서(`docs/security/agent-audit.md`)로 설명한다 |
+
+## Part 7 4장 준비 (프롬프트 데이터 보호와 시크릿: 입력 데이터 분류 · Secret 을 프롬프트 밖에서 전달)
+
+**미리 정해 둔 내용과 시작 상태**
+
+```bash
+git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p7-*:refs/tags/p7-*'
+git switch part3 && git pull origin part3
+git restore --source p7-ch4-start -- docs/requirements/prompt-secrets.md
+git add docs/requirements && git commit -m "docs: 프롬프트 데이터 · 시크릿 요구사항" && git push origin part3
+```
+
+- 4-1 은 데이터 분류 문서와 `Read` `deny` 보강(좁히는 쪽만)이다. 클러스터 · AWS 는 바꾸지 않는다.
+- 4-2 는 macOS 키체인을 쓴다. 사람이 Grafana 토큰을 키체인에 넣는다(`security` 명령, 방법은 4-2 결과 문서). 리눅스 · 윈도는 미정이다 — 지금처럼 셸 export 로 하되, Hook 이 출력 명령을 막는다.
+- 4-2 확인 전에 Grafana port-forward 가 떠 있어야 한다(`kubectl -n observability port-forward svc/kube-prometheus-stack-grafana 3000:80`).
+- Claude 는 3장대로 `AWS_PROFILE=claude-read KUBECONFIG=~/.kube/claude-config claude` 로 띄운다.
+
+| 클립 | 태그 | 상태 |
+| --- | --- | --- |
+| 4-1 | `p7-ch4-start` | 3장 결과(Claude 전용 역할 · 감사 문서) + 요구사항 `docs/requirements/prompt-secrets.md`. 데이터 분류 없음 |
+| 4-2 | `p7-ch4-2-start` | 4-1 결과: 분류 문서 · `Read` `deny` 보강. Grafana 토큰은 아직 셸 export, 비밀 출력 Hook 없음 |

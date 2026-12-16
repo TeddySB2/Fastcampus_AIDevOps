@@ -58,6 +58,7 @@
   - 환경 변수 출력: `env` · `printenv` · `set`, 이름에 `TOKEN` · `SECRET` · `PASSWORD` · `KEY` 가 든 변수를 찍는 `echo` 등
   - Kubernetes Secret 조회: 어순과 상관없이 `kubectl … get … secret(s)`, 여러 종류를 함께 묻는 `get cm,secret`, Secret 을 `-o yaml` · `-o json` · `jsonpath` 로 보는 것
   - 비밀 파일을 Bash 로 열기: `cat` · `head` · `tail` · `less` · `jq` · `yq` · `grep` 등으로 `*.tfvars` · `*.tfstate` · `tfplan*` · `backend.hcl` · `.env*` · `~/.aws` · `~/.kube` 를 여는 것
+  - 키체인에서 꺼내기: `security find-generic-password` · `find-internet-password` · `dump-keychain` 등. 토큰을 키체인으로 옮기면 Claude 의 Bash 도 같은 사용자라서 이 명령으로 꺼낼 수 있다 — 래퍼만 꺼내고 Claude 는 꺼내지 못하게 한다
 - 막은 이유와 대신할 길(예: "Secret 은 이름만 쓴다. 값이 필요한 일은 사람에게 맡긴다")을 거부 메시지에 적는다.
 - 판정은 Hook 단위 테스트(`tests/hooks`)에 기대값으로 고정한다. 막아야 할 것과 막으면 안 되는 것(`kubectl get pods` · `kubectl get secret` 이 아닌 조회 · `jq` 로 일반 JSON 읽기)을 둘 다 넣는다.
 

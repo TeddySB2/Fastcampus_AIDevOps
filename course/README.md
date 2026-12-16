@@ -543,7 +543,7 @@ git restore --source p7-ch4-start -- docs/requirements/prompt-secrets.md
 git add docs/requirements && git commit -m "docs: 프롬프트 데이터 · 시크릿 요구사항" && git push origin part3
 ```
 
-- 4-1 은 데이터 분류 문서와 `Read` `deny` 보강(좁히는 쪽만)이다. 클러스터 · AWS 는 바꾸지 않는다.
+- 4-1 은 요구사항에 목표와 제약만 있다. Claude 에게 말로 요청해 ISO 27001 A 5.12 · OWASP LLM02 를 근거로 분류 초안을 받고, 사람이 정한 뒤 문서(`docs/security/prompt-data.md`)로 만든다. 설정을 고치면 좁히는 쪽만이다. 초안은 실행마다 조금씩 다르다.
 - 4-2 는 macOS 키체인을 쓴다. 사람이 Grafana 토큰을 키체인에 넣는다(`security` 명령, 방법은 4-2 결과 문서). 리눅스 · 윈도는 미정이다 — 지금처럼 셸 export 로 하되, Hook 이 출력 명령을 막는다.
 - 4-2 확인 전에 Grafana port-forward 가 떠 있어야 한다(`kubectl -n observability port-forward svc/kube-prometheus-stack-grafana 3000:80`).
 - Claude 는 3장대로 `AWS_PROFILE=claude-read KUBECONFIG=~/.kube/claude-config claude` 로 띄운다.

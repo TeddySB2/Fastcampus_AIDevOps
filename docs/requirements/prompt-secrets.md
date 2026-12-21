@@ -45,6 +45,13 @@
 
 **원칙: 비밀은 Claude 를 거치지 않고, 그 비밀을 쓰는 프로그램에 바로 간다.** Claude 는 비밀이 어디에 있는지(이름)만 안다.
 
+**순서와 범위 (4-1 결과를 받아 더함)**
+
+- 4-1 에서 미룬 "지금 바로 좁히는 것"(위 4-1)도 이 작업에서 같이 한다. 순서는 분류 문서(`docs/security/prompt-data.md`) 5장을 따른다: 좁히기 → 키체인 읽기 · 환경 변수 출력 Hook → 토큰을 키체인으로 → Secret 조회 Hook → 비밀 파일 Hook → 테스트.
+- 이 작업에 한해 Claude 가 `.claude/settings.json` · `.claude/hooks/` · `.mcp.json` · `scripts/mcp/` · `scripts/grafana-sa-token.sh` · `tests/` 를 바꾸는 PR 을 만든다. 막거나 좁히는 쪽만이다(새 `allow` 없음). 스펙 4장에 예외로 적고, 사람이 리뷰하고 merge 한다(CODEOWNERS).
+- 정책표(`docs/security/approval-policy.md`)와 `tests/policy` 를 같이 고친다. `tests/policy` 의 "알려진 빈틈" 줄은 막은 판정으로 옮긴다.
+- 키체인에 토큰을 넣는 것, 셸 export 를 그만두는 것, 바꾼 뒤 Claude 를 다시 띄우는 것은 사람이 한다.
+
 **Grafana 토큰을 Claude 의 셸에서 뺀다** (T19)
 
 - 지금: 사람이 `source <(./scripts/grafana-sa-token.sh)` 로 셸에 export → Claude 를 띄움 → Grafana MCP 서버와 Claude 의 Bash 가 둘 다 토큰을 받는다.

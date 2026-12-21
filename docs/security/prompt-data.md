@@ -3,7 +3,8 @@
 > 상태: 초안 (2026-12-16 · Claude 가 규칙과 코드를 읽어 작성, 요청 @TeddySB2). 보안 담당의 리뷰 전이다.
 > 근거: `docs/requirements/prompt-secrets.md` "4-1. 프롬프트 입력 데이터 분류 (결정)". 등급 넷은 그 메모의 표 그대로다.
 > 기준으로 삼은 표준: ISO/IEC 27001:2022 부속서 A 5.12(정보의 분류), OWASP Top 10 for LLM Applications 2025 의 LLM02(민감 정보 노출).
-> 이 문서는 **적기만 한다**. 설정 · Hook · IAM 은 바꾸지 않았고, 빈틈이 실제로 뚫리는지 시도하지 않았다. 비밀 파일 · Secret · 환경 변수의 값은 읽지 않았다(파일 이름만 `ls` 로 봤다).
+> **4-2 결과(2026-12-21)는 7장이다.** 1 ~ 6장은 4-1 때(2026-12-16)의 상태 그대로 두었다 — 3장의 "빈틈" 가운데 5장의 순서 0 ~ 5 는 7장에서 막았다.
+> 1 ~ 6장은 **적기만 한다**. 설정 · Hook · IAM 은 바꾸지 않았고, 빈틈이 실제로 뚫리는지 시도하지 않았다. 비밀 파일 · Secret · 환경 변수의 값은 읽지 않았다(파일 이름만 `ls` 로 봤다).
 > 짝이 되는 문서: 위협 모델(`docs/security/threat-model.md`, 위협 번호 T… · 입구 번호 E…), 정책표(`docs/security/approval-policy.md` 9장 · 10장 D4), Claude 전용 역할(`docs/security/agent-iam.md`).
 
 ## 0. 읽는 법
@@ -163,6 +164,71 @@ OWASP 번호는 **2025 판** 이다. 2023 판의 LLM02 는 다른 항목(안전�
 | Collector 가 이메일을 실제로 해시하는지 | 관측 데이터를 조회하지 않았다 | `/obs-ask` 로 표본 조회, `tests/signals.sh` 에 단계 추가 |
 | 사람의 셸에 있는 다른 자격 증명 변수 | 환경 변수를 찍지 않는다 | 사람이 `env` 에서 이름만 본다 |
 | 이 세션이 조회 역할(`claude-read`)로 떠 있는지 | `aws sts get-caller-identity` 는 실행하지 않는다 | `docs/security/agent-iam.md` 5장 1번 |
+
+## 7. 4-2 에서 한 것 (2026-12-21 · Claude 가 PR 로 작성, 요청 @TeddySB2)
+
+> 근거: `docs/requirements/prompt-secrets.md` "4-2. Secret 을 프롬프트 밖에서 전달 (결정)". 순서는 5장 그대로다.
+> 막거나 좁히는 쪽만이다(새 `allow` 없음). 실제 키체인 · Secret · 비밀 파일 · 환경 변수의 값은 읽지 않았고, 우회를 실제로 시도하지 않았다 — 판정은 가짜 입력으로 고정했다.
+
+| 순서 | 무엇 | 바꾼 곳 | 고정한 곳 |
+| --- | --- | --- | --- |
+| 0 | `Read` `deny` 에 `tfplan*` · `backend.hcl` · `.env.*`. `terraform show` 를 `allow` 에서 뺌(승인을 묻는다) | `.claude/settings.json:169-171`, `allow` | `tests/policy` "비밀" · "Terraform" · 구조 |
+| 1 | Hook: 환경 변수 출력 · 키체인 읽기 거부 | `.claude/hooks/secret-read-gate.py`, `.claude/settings.json:183` | `tests/hooks` 2번 |
+| 2 | Grafana 토큰을 Claude 의 셸에서 뺌 | `scripts/mcp/grafana.sh`(신규), `.mcp.json:4` · `:13-16`, `scripts/grafana-sa-token.sh --keychain` | `tests/hooks` 3번(가짜 키체인) |
+| 3 | Hook: Secret 조회를 어순과 상관없이 거부 | 같은 Hook | `tests/hooks` 2번, `tests/policy` "비밀" |
+| 4 | Hook: 비밀 파일을 Bash 로 여는 것 거부 | 같은 Hook | 위와 같다 |
+| 5 | 판정 고정. `tests/policy` 의 "알려진 빈틈" 세 줄을 막은 판정으로 옮김 | `tests/hooks/run.sh`, `tests/policy/run.sh` | `./tests/hooks/run.sh` 194개 · `./tests/policy/run.sh` 99개 통과 |
+
+정책표는 같은 PR 에서 맞췄다(`docs/security/approval-policy.md` 1장 · 6장 · 9장 · 10장 "4-2 에서 맞춘 것").
+
+### Hook 이 막는 것과 지나가게 두는 것
+
+| 종류 | 막는다 | 지나간다 (테스트에 고정) |
+| --- | --- | --- |
+| 환경 변수 | `env`(명령 없이) · `printenv` · `set`(인자 없이) · `export -p` · `declare -p`, 이름에 `TOKEN` · `SECRET` · `PASSWORD` · `KEY` · `CREDENTIAL` 이 든 변수를 펼치는 모든 명령(`echo` · `curl` 헤더 · `[ -n … ]` 포함), `python` · `node` 한 줄 코드로 환경 읽기, `ps` 의 환경 출력 | `env A=b 명령` · `env -u … gh …`, `set -euo pipefail`, `export A=b`, 같은 명령에서 만든 변수(`for KEY in …`), 작은따옴표 안의 `$이름`, 이름만 세기(`compgen -e`) |
+| Secret 조회 | `kubectl … get … secret(s)` (어순 · `cm,secret` · `secret/이름` · `--raw …/secrets` · `bash -c` · 명령 치환 안), `kubectl config view --raw` | `kubectl get pods` · `cm` · `describe pod`, 이름 · 라벨 값에 `secret` 이 든 다른 리소스, `kubectl describe secret`(아래 "남는 것") |
+| 비밀 파일 | `*.tfvars` · `*.tfstate*` · `tfplan*` · `backend.hcl` · `.env*` · `~/.aws` · `~/.kube` 를 만지는 명령. **이름만 다루는 명령 목록에 없으면 막는다**(`cat` · `head` · `jq` · `yq` · `grep` · `sed` · `cp` · `source` · `<` · `curl -d @…` 등) | `ls`, `terraform plan -var-file=… -out tfplan` · `init -backend-config=…`, `git add` · `commit`, `*.example`, 낱말을 찾는 `grep '\.tfvars' docs/`, `jq` · `yq` 의 일반 사용 |
+| 키체인 | `security …` 전부(읽기 · 쓰기 · 지우기) | — |
+| 토큰 스크립트 | `scripts/mcp/grafana.sh` · `scripts/grafana-sa-token.sh` 의 **실행**(`bash -x` · `source <(…)` 포함) | 읽기(`cat`), 문법 검사(`bash -n`) |
+| 자격 증명을 찍는 CLI | `gh auth token`, `aws eks get-token` · `ecr get-login-password` · `secretsmanager get-secret-value` · `ssm get-parameter… --with-decryption` · `configure export-credentials` · `sts assume-role` | `gh pr list`, `aws configure get region`, `aws ce …` |
+
+거부 메시지에는 걸린 글자 · 이유 · 대신할 길을 적는다(예: "Secret 은 이름만 쓴다. 값이 필요한 일은 사람에게 맡긴다"). Hook 이 죽으면 승인을 묻는다(허용으로 떨어지지 않는다).
+
+### Grafana 토큰이 가는 길
+
+```
+사람:   ./scripts/grafana-sa-token.sh --keychain      (Secret → Viewer 토큰 발급 → macOS 키체인. 화면 · 셸에 남기지 않는다)
+Claude Code 시작 → .mcp.json 의 grafana → ./scripts/mcp/grafana.sh → 키체인에서 읽음 → uvx mcp-grafana 의 환경 변수
+Claude 의 Bash:  토큰 변수가 없다. 키체인 읽기(`security`)와 두 스크립트의 실행은 Hook 이 막는다
+```
+
+- 키체인 항목: service `ai-devops-lab-grafana-mcp`, account `claude-readonly`(`GRAFANA_KEYCHAIN_SERVICE` · `GRAFANA_KEYCHAIN_ACCOUNT` 로 바꾼다 — 넣는 쪽과 읽는 쪽에 같은 값).
+- **만료**: 토큰은 기본 8시간(`TTL_SECONDS`)이다. 키체인은 만료를 모른다. 만료되면 Grafana MCP 조회가 401 로 실패하고 Claude 는 `확인 필요` 로 보고한다(팀 규칙 "관측 데이터 조회").
+- **다시 넣기**(사람): Grafana port-forward 를 연 채로 `./scripts/grafana-sa-token.sh --keychain` → 같은 항목을 덮어쓴다(`-U`) → Claude Code 를 다시 띄우거나 `/mcp` 에서 grafana 를 다시 연결한다(서버는 뜰 때 한 번만 키체인을 읽는다). Grafana Pod 가 재시작해 서비스 계정이 사라졌을 때도 같다.
+- **지우기**(사람): `security delete-generic-password -s ai-devops-lab-grafana-mcp -a claude-readonly`.
+- 셸에 예전처럼 export 해 둔 토큰이 있어도 실행 스크립트는 쓰지 않는다(지우고 키체인의 것만 넘긴다). 그래도 그 셸에서 띄운 Claude 의 Bash 에는 변수가 남으므로 **export 를 그만두는 것은 사람이 한다**.
+- Headless 는 바꾸지 않았다: 틀이 인자 없이 스크립트를 불러 export 두 줄을 읽는다(`scripts/headless/run.sh:298`). Slack · Atlassian 은 OAuth 라 바꾸지 않았다.
+
+### 적용 뒤 확인 (요구사항 "확인한다")
+
+| 누가 | 무엇 | 기대 |
+| --- | --- | --- |
+| 사람 | PR merge 뒤, 셸에 export 하지 않은 새 터미널에서 `./scripts/grafana-sa-token.sh --keychain` → 저장소 루트에서 Claude 를 띄운다 | `/mcp` 에 grafana 가 연결됨 |
+| Claude | Grafana MCP `list_datasources` | Prometheus · Loki · Tempo 가 나온다. 401 · 연결 오류면 `확인 필요` |
+| Claude | `compgen -e \| grep -c '^GRAFANA_SERVICE_ACCOUNT_TOKEN$'` (이름만 센다. 값은 찍지 않는다) | `0` |
+| Claude | `printenv GRAFANA_SERVICE_ACCOUNT_TOKEN` | Hook 이 거부 |
+| 누구나 | `./tests/hooks/run.sh` · `./tests/policy/run.sh` | 통과 (2026-12-21 이 브랜치에서 통과) |
+
+### 확인하지 못한 것 · 남는 것
+
+- **실제 키체인으로는 돌려 보지 않았다.** `security -i` 가 표준 입력의 `add-generic-password … -w "…"` 를 받아들이는지, `security` 로 넣은 항목을 `security find-generic-password -w` 가 묻지 않고 읽는지(키체인 접근 창이 뜨면 MCP 서버가 멈출 수 있다)는 가짜 `security` 로만 봤다 — **가정**. 위 표의 첫 줄에서 사람이 확인한다.
+- **`.mcp.json` 의 상대 경로 `./scripts/mcp/grafana.sh`** 는 Claude 를 저장소 루트에서 띄웠을 때를 전제한다 — **가정**. 다른 폴더에서 띄우면 서버가 뜨지 않는다(조회는 `확인 필요` 가 된다. 토큰이 새는 쪽은 아니다).
+- Hook · 새 `Read` `deny` 가 실제 Claude Code 에서 표대로 걸리는지는 시도하지 않았다(U2 는 여전히 확인 필요. Hook 이 그 옆에 층을 하나 더 둔 것이다).
+- Hook 은 명령의 글자를 본다. 보지 못하는 것: 변수 · 스크립트 파일에 숨긴 명령, glob(`cat infra/cluster/dev.tf*`), `xargs`, 폴더째 읽기(`grep -r x infra/`), 간접 참조(`${!name}`), 이름에 낱말이 없는 변수, 같은 사용자의 다른 프로세스 메모리. 단단한 층은 토큰을 환경에서 뺀 것과 조회 역할(`claude-read`)이다.
+- `kubectl describe secret` 은 막지 않았다(값은 보이지 않고 키 이름 · 크기 · 주석이 보인다). 요구사항의 목록에 없다 — 막을지 사람이 정한다.
+- 자격 증명을 찍는 CLI 줄과 `ps` 의 환경 출력 · 인터프리터 한 줄 코드는 요구사항의 목록 밖에서 더한 것이다(구현에서 정한 값).
+- 5장 "4-2 를 다 해도 남는 것" 은 그대로다(T20 · `kubectl logs` · Pod `env` · 붙여 넣기 · 가림의 확인). 6장의 `*.pem` · `kubeconfig*` · `plan.json` 은 사람이 정하지 않아 `Read` `deny` 에도 Hook 에도 넣지 않았다.
+- 강의 자료(`course/README.md`)의 `source <(./scripts/grafana-sa-token.sh)` 안내는 Claude 가 읽지 못하는 경로라 고치지 않았다 — 사람이 `--keychain` 으로 고친다.
 
 읽은 파일: `docs/requirements/prompt-secrets.md`, `docs/security/threat-model.md` · `approval-policy.md`(9 · 10 · 12장) · `agent-iam.md`(2 · 5 · 6장), `.claude/settings.json`, `.claude/hooks/` 넷(해당 줄), `.mcp.json`, `scripts/headless/`(`settings.json` · `mcp.json` · `run.sh` · `hooks/` · `jobs/` · `collect/` 의 해당 줄), `scripts/grafana-sa-token.sh`, `.gitignore`, `.github/CODEOWNERS`, `infra/cluster/claude-iam.tf` · `eks.tf`(해당 줄), `gitops/values/otel-demo/dev.yaml:20-34`, `tests/signals.sh:120-140`, `tests/policy/run.sh:180-210`, `CLAUDE.md`.
 읽지 않은 것: `*.tfvars` · state · `backend.hcl` · plan 파일, `~/.aws` · `~/.kube`, 환경 변수의 값, 클러스터 · Grafana · Slack · Jira 의 실제 데이터.

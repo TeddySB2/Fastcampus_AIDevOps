@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "grafana": {
-      "command": "uvx",
+      "command": "./scripts/mcp/grafana.sh",
       "args": [
         "mcp-grafana@2.0.2",
         "--disable-write",
@@ -12,7 +12,6 @@
       ],
       "env": {
         "GRAFANA_URL": "${GRAFANA_URL:-http://localhost:3000}",
-        "GRAFANA_SERVICE_ACCOUNT_TOKEN": "${GRAFANA_SERVICE_ACCOUNT_TOKEN}",
         "GRAFANA_USAGE_STATS": "false"
       }
     },

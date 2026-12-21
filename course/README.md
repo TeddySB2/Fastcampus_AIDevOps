@@ -552,3 +552,23 @@ git add docs/requirements && git commit -m "docs: 프롬프트 데이터 · 시�
 | --- | --- | --- |
 | 4-1 | `p7-ch4-start` | 3장 결과(Claude 전용 역할 · 감사 문서) + 요구사항 `docs/requirements/prompt-secrets.md`. 데이터 분류 없음 |
 | 4-2 | `p7-ch4-2-start` | 4-1 결과: 분류 문서 `docs/security/prompt-data.md`(5장에 4-2 순서) · 스펙 항목. 설정은 그대로(`Read` `deny` 보강 전), Grafana 토큰은 아직 셸 export, 비밀 출력 Hook 없음 |
+
+## Part 7 5장 준비 (가드레일 코드화: Rules · Skills · Hooks · CI)
+
+**미리 정해 둔 내용과 시작 상태**
+
+```bash
+git fetch https://github.com/TeddySB2/Fastcampus_AIDevOps.git 'refs/tags/p7-*:refs/tags/p7-*'
+git switch part3 && git pull origin part3
+git restore --source p7-ch5-start -- docs/requirements/guardrails.md
+git add docs/requirements && git commit -m "docs: 가드레일 코드화 요구사항" && git push origin part3
+```
+
+- 5-1 은 Claude 가 `CLAUDE.md` · `.claude/` · `tests/` · `.github/workflows/guardrails.yaml` 를 바꾸는 PR 을 만든다(막거나 좁히는 쪽만). 클러스터 · AWS 는 바꾸지 않는다.
+- Claude 는 4장대로 비밀을 export 하지 않은 셸에서 띄운다: Grafana 토큰은 키체인(`./scripts/grafana-sa-token.sh --keychain`), `AWS_PROFILE=claude-read KUBECONFIG=~/.kube/claude-config claude`.
+- CI 결과를 보려면 내 fork 에서 GitHub Actions 가 켜져 있어야 한다.
+
+| 클립 | 태그 | 상태 |
+| --- | --- | --- |
+| 5-1 | `p7-ch5-start` | 4장 결과(분류 문서 · 비밀 Hook · 키체인) + 요구사항 `docs/requirements/guardrails.md`. `.claude/rules/` · 가드레일 목록 · H1 ~ H3 · `/guardrail-check` · CI 없음 |
+

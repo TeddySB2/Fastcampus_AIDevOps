@@ -4,7 +4,13 @@
 # exit 2 = 차단 (stderr 내용이 Claude 에게 전달됨)
 set -uo pipefail
 input=$(cat)
-cmd=$(printf '%s' "$input" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tool_input",{}).get("command",""))' 2>/dev/null || true)
+# 실제로 실행되는 kubectl · helm · argocd 명령만 본다(cmdparse.py). PR 본문 · 커밋 메시지 · 따옴표 친 heredoc 안의
+# 글자는 명령이 아니다(오탐 수정 — docs/requirements/guardrails.md 5-1 ③). `sh -c '…'` · `$( … )` 안의 명령은 본다.
+# 명령을 읽지 못하면(따옴표가 안 맞는 등) 예전처럼 명령 전체의 글자를 본다(막는 쪽으로 떨어진다).
+here=$(cd "$(dirname "$0")" && pwd)
+if ! cmd=$(printf '%s' "$input" | python3 -B "$here/cmdparse.py" --kube 2>/dev/null); then
+  cmd=$(printf '%s' "$input" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tool_input",{}).get("command",""))' 2>/dev/null || true)
+fi
 [[ -z "$cmd" ]] && exit 0
 
 # kubectl / helm / argocd 가 들어간 명령만 검사

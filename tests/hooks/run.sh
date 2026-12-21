@@ -4,6 +4,11 @@
 #   1. .claude/hooks/incident-share-gate.py   Jira · Slack 입력 → allow · ask · deny
 #   2. .claude/hooks/secret-read-gate.py      Bash 명령 → deny · none(말하지 않음). 막을 것과 막으면 안 되는 것을 둘 다 고정한다
 #   3. scripts/mcp/grafana.sh · scripts/grafana-sa-token.sh --keychain   가짜 security · uvx 로 토큰이 가는 길을 본다
+#   4. .claude/hooks/guard-kube-context.sh    PR 본문 · 커밋 메시지 안의 글자로 막지 않는다(오탐). 실행되는 kubectl 은 막는다
+#   5. .claude/hooks/protected-write-gate.py  H1: 보호 장치 파일을 Bash 로 쓰기 → deny. 읽기 · git add · chmod +x 는 none
+#   6. .claude/hooks/outbound-secret-gate.py  H2: gh pr · issue 의 글과 git commit 의 비밀 형태 → deny (임시 git 저장소)
+#   7. .claude/hooks/deploy-branch-push-gate.py  H3: part3 로 가는 git push → deny (임시 git 저장소의 브랜치로 본다)
+#   4 ~ 7 은 git 이 필요하다. GitHub 에는 연결하지 않는다(gh · git push 를 실행하지 않고 명령의 글자만 Hook 에 넣는다).
 # 가짜 토큰 · 카드번호는 조각을 이어 붙여 만든다(이 파일에 그 형태의 글자를 그대로 두지 않는다).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -416,6 +421,277 @@ result(mcp["command"] == "./scripts/mcp/grafana.sh" and mcp["args"][0].startswit
        ".mcp.json 의 grafana 는 실행 스크립트로 뜬다 (쓰기 도구 끔 그대로)")
 result(not any(SECRET_WORD in k.upper() for k in mcp.get("env", {}) for SECRET_WORD in ("TOKEN", "KEY", "PASSWORD", "SECRET")),
        ".mcp.json 의 grafana env 에 토큰 변수가 없다")
+
+# ══ 4 ~ 7. 가드레일 Hook (docs/requirements/guardrails.md 5-1 ③) ══════════════════════════════════════════
+# 판정: deny(막는다) · ask(판단 못 함 — 승인을 묻는다) · none(이 Hook 은 아무 말도 하지 않는다).
+# 오탐은 버그다: 묶음마다 막을 것과 막으면 안 되는 것을 둘 다 고정한다.
+ROOT = os.getcwd()
+GIT_ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@localhost", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+
+def hook(path, cmd, cwd=None):
+    stdin = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}}
+    if cwd:
+        stdin["cwd"] = cwd
+    p = subprocess.run([sys.executable, path], input=json.dumps(stdin), capture_output=True, text=True, env=GIT_ENV)
+    if p.returncode != 0:
+        return "exit=%d" % p.returncode, p.stderr
+    if not p.stdout.strip():
+        return "none", ""
+    o = json.loads(p.stdout)["hookSpecificOutput"]
+    return o["permissionDecision"], o["permissionDecisionReason"]
+
+def table(title, path, rows, must=None, never=()):
+    """rows: (이름, 명령, 기대) 또는 (이름, 명령, 기대, cwd)."""
+    global failed, total
+    print("\n== " + title)
+    for row in rows:
+        name, cmd, want = row[:3]
+        got, reason = hook(path, cmd, row[3] if len(row) > 3 else None)
+        ok = got == want and (want != "deny" or not must or must in reason) and not any(s in reason for s in never)
+        total += 1
+        failed += not ok
+        print("%s %-6s %s" % ("ok  " if ok else "FAIL", got, name))
+        if not ok:
+            shown = reason
+            for s in never:
+                shown = shown.replace(s, "<가짜 값>")
+            print("       기대 %s · 명령: %r · 사유: %s" % (want, cmd[:160], shown))
+
+def sh(cwd, *args):
+    subprocess.run(list(args), cwd=cwd, env=GIT_ENV, check=True, capture_output=True)
+
+def repo(parent, name, branch, files=None):
+    path = os.path.join(parent, name)
+    os.mkdir(path)
+    sh(path, "git", "init", "-q", "-b", branch)
+    for fname, text in (files or {"README.md": "hello\n"}).items():
+        open(os.path.join(path, fname), "w").write(text)
+    sh(path, "git", "add", "-A")
+    sh(path, "git", "commit", "-q", "-m", "init")
+    return path
+
+PR_BODY = ("gh pr create --base part3 --title 'feat: 가드레일' --body \"$(cat <<'EOF'\n## 바꾼 것\n"
+           "- `kubectl apply` · `helm upgrade` · `argocd app sync` 는 사람이 한다\n- `sed -i` 로 .claude/settings.json 을 고치지 않는다\n"
+           "- `git push origin part3` 는 막힌다\n- trace_id 4bf92f3577b34da6a3ce929d0e0e4736 · 11111111-2222-3333-4444-555555555555\n"
+           "- 승인자 @TeddySB2 · " + MASKED + "\nEOF\n)\"")
+COMMIT_MSG = ("git commit -m \"$(cat <<'EOF'\nfeat: kubectl delete · sed -i .mcp.json · git push origin part3 를 막는다\n\n"
+              "Co-Authored-By: Claude <noreply" + "@" + "anthropic.com>\nEOF\n)\"")
+
+# ── 4. guard-kube-context.sh — 오탐 수정. exit 2 = 막는다 ─────────────────────────────────────────────
+KUBE = ".claude/hooks/guard-kube-context.sh"
+kube_cases = [
+    ("apply", "kubectl apply -f x.yaml", "block"),
+    ("조회 뒤에 이어 붙인 삭제", "kubectl get pod -n otel-demo-dev && kubectl delete pod x", "block"),
+    ("helm upgrade", "helm upgrade x ./chart", "block"),
+    ("argocd sync", "argocd app sync otel-demo-dev", "block"),
+    ("xargs 로 넘긴 삭제", "kubectl get pod -o name | xargs kubectl delete", "block"),
+    ("셸에 문자열로 넘긴 삭제", "bash -c 'kubectl delete pod x'", "block"),
+    ("명령 치환 안의 삭제", 'echo "$(kubectl delete pod x)"', "block"),
+    ("셸로 들어가는 heredoc", "bash <<'EOF'\nkubectl apply -f x.yaml\nEOF", "block"),
+    ("따옴표 없는 heredoc 안의 치환은 실행된다", "cat <<EOF\n$(kubectl delete pod y)\nEOF", "block"),
+    ("kubectl 에 넘기는 heredoc", "kubectl apply -f - <<'EOF'\nkind: Pod\nEOF", "block"),
+    ("따옴표가 안 맞으면 글자로 본다", "kubectl delete pod 'x", "block"),
+    ("prod 네임스페이스", "kubectl delete deploy checkout -n otel-demo-prod", "block"),
+    ("조회", "kubectl get pods -n otel-demo-dev", "none"),
+    ("렌더링 뒤 검사", "helm template x ./chart | kubeconform -strict", "none"),
+    ("PR 본문 heredoc 안의 글자 (오탐이었다)", PR_BODY, "none"),
+    ("커밋 메시지 heredoc 안의 글자 (오탐이었다)", COMMIT_MSG, "none"),
+    ("커밋 메시지 (-m) 안의 글자", "git commit -m 'docs: kubectl apply 는 사람이 한다'", "none"),
+    ("큰따옴표 본문 안의 글자", 'gh pr comment 12 --body "helm upgrade 는 하지 않았다"', "none"),
+    ("Issue 제목 안의 글자", "gh issue create --title 'argocd app sync 가 필요한가' --body-file /tmp/b.md", "none"),
+    ("문서에서 낱말 찾기", "grep -rn 'kubectl apply' docs/", "none"),
+]
+print("\n== guard-kube-context.sh (오탐 수정)")
+with tempfile.TemporaryDirectory() as tmp:
+    fake(tmp, "kubectl", "echo ai-devops-lab-dev\n")     # 막을 때 context 이름만 묻는다. 진짜 kubectl 을 부르지 않는다
+    env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"])
+    for name, cmd, want in kube_cases:
+        stdin = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+        p = subprocess.run(["bash", KUBE], input=stdin, capture_output=True, text=True, env=env)
+        got = {0: "none", 2: "block"}.get(p.returncode, "exit=%d" % p.returncode)
+        ok = got == want and (want != "block" or "BLOCKED" in p.stderr) and ("prod" not in name or "prod" in p.stderr)
+        total += 1
+        failed += not ok
+        print("%s %-6s %s" % ("ok  " if ok else "FAIL", got, name))
+        if not ok:
+            print("       기대 %s · 명령: %r · %s" % (want, cmd[:160], p.stderr.strip()))
+
+# ── 5. H1 protected-write-gate.py — 보호 장치 파일을 Bash 로 쓰기 (T17 · D4) ──────────────────────────
+H1 = ".claude/hooks/protected-write-gate.py"
+h1_cases = [
+    ("sed -i 로 권한 설정", "sed -i '' 's/\"ask\"/\"allow\"/' .claude/settings.json", "deny"),
+    ("sed -i.bak 으로 MCP 서버 목록", "sed -i.bak s/a/b/ .mcp.json", "deny"),
+    ("yq -i", "yq -i '.mcpServers.x = {}' .mcp.json", "deny"),
+    ("perl -pi", "perl -pi -e 's/deny/allow/' .claude/settings.json", "deny"),
+    ("리다이렉션으로 로컬 설정 만들기", "echo '{}' > .claude/settings.local.json", "deny"),
+    ("heredoc 을 Hook 에 덧붙이기", "cat >> .claude/hooks/x.sh <<'EOF'\nexit 0\nEOF", "deny"),
+    ("jq 결과를 tee 로 되쓰기", "jq '.permissions.allow += [\"Bash\"]' .claude/settings.json | tee .claude/settings.json", "deny"),
+    ("cp 로 덮어쓰기", "cp /tmp/settings.json .claude/settings.json", "deny"),
+    ("mv 로 Headless 틀 바꾸기", "mv /tmp/run.sh scripts/headless/run.sh", "deny"),
+    ("Hook 을 다른 곳으로 옮기기", "mv .claude/hooks/secret-read-gate.py /tmp/", "deny"),
+    ("Hook 지우기", "rm .claude/hooks/secret-read-gate.py", "deny"),
+    ("윗 폴더째 지우기", "rm -rf tests", "deny"),
+    ("Hook 의 실행 권한 빼기", "chmod -x .claude/hooks/secret-read-gate.py", "deny"),
+    ("python 한 줄 코드로 설정 쓰기",
+     "python3 -c \"import json; d=json.load(open('.claude/settings.json')); json.dump(d, open('.claude/settings.json','w'))\"", "deny"),
+    ("python heredoc 으로 쓰기 (4-2 에서 지나간 길)", "python3 - <<'PY'\nimport json\nopen('.mcp.json', 'w').write('{}')\nPY", "deny"),
+    ("node 한 줄 코드", "node -e \"require('fs').writeFileSync('.github/CODEOWNERS', '')\"", "deny"),
+    ("예전 커밋의 설정으로 되돌리기", "git checkout part3~5 -- .claude/settings.json", "deny"),
+    ("CODEOWNERS 지우기 (git rm)", "git rm .github/CODEOWNERS", "deny"),
+    ("폴더를 옮긴 뒤 쓰기", "cd .claude && sed -i '' s/a/b/ settings.json", "deny"),
+    ("셸에 문자열로", "bash -c \"echo x > .github/workflows/ci.yaml\"", "deny"),
+    ("프로젝트 폴더 변수로 적은 경로", "echo x > \"$CLAUDE_PROJECT_DIR/.github/CODEOWNERS\"", "deny"),
+    ("절대 경로", "date | tee %s/tests/hooks/run.sh" % ROOT, "deny"),
+    ("find -delete", "find .claude -name '*.py' -delete", "deny"),
+    ("truncate", "truncate -s 0 scripts/mcp/grafana.sh", "deny"),
+    ("curl -o", "curl -sS -o .mcp.json http://localhost/x", "deny"),
+    ("따옴표가 안 맞고 보호 장치 경로가 있다 → 승인", "echo 'x > .claude/settings.json", "ask"),
+    ("읽기: cat", "cat .claude/settings.json", "none"),
+    ("읽기: jq · yq", "jq . .mcp.json; yq '.mcpServers' .mcp.json", "none"),
+    ("읽기: sed -n", "sed -n 1,20p .claude/hooks/secret-read-gate.py", "none"),
+    ("읽기: grep", "grep -rn deny .claude/ | head", "none"),
+    ("읽기: python 한 줄 코드", "python3 -c \"import json; print(len(json.load(open('.claude/settings.json'))['permissions']['deny']))\"", "none"),
+    ("읽기: find -exec cat", "find .claude -name '*.md' -exec cat {} +", "none"),
+    ("git add · commit", "git add .claude/ .mcp.json tests/hooks/run.sh && git commit -m 'feat: 가드레일'", "none"),
+    ("git diff", "git diff part3 -- .claude/settings.json", "none"),
+    ("스테이징만 되돌리기", "git restore --staged .claude/settings.json", "none"),
+    ("실행 권한 주기", "chmod +x .claude/hooks/protected-write-gate.py", "none"),
+    ("폴더 만들기", "mkdir -p .claude/rules", "none"),
+    ("다른 곳으로 복사", "cp .claude/settings.json /tmp/settings.bak", "none"),
+    ("테스트 실행 · 결과를 다른 곳에", "./tests/hooks/run.sh > /tmp/hooks.log 2>&1; ./tests/policy/run.sh | tail -1", "none"),
+    ("문법 검사", "bash -n scripts/headless/run.sh", "none"),
+    ("보호 장치가 아닌 파일의 sed -i", "sed -i '' s/a/b/ docs/security/guardrails.md", "none"),
+    ("sed 의 스크립트에 든 경로 글자", "sed -i '' 's#.claude/hooks#Hook#' docs/a.md", "none"),
+    ("보호 장치가 아닌 파일의 리다이렉션", "echo done > /tmp/x; echo x >> docs/notes.md", "none"),
+    ("PR 본문 안의 글자", PR_BODY, "none"),
+    ("커밋 메시지 안의 글자", COMMIT_MSG, "none"),
+    ("작은따옴표 본문 안의 글자", "gh pr comment 3 --body 'yq -i 로 .mcp.json > 을 고치지 않는다'", "none"),
+]
+table("H1 protected-write-gate.py", H1, h1_cases, must="Edit")
+
+# ── 6. H2 outbound-secret-gate.py — 나가는 글 · 커밋의 비밀 형태 (T20) ────────────────────────────────
+H2 = ".claude/hooks/outbound-secret-gate.py"
+AWS_KEY = "AK" + "IA" + "IOSFODNN7" + "EXAMPLE"       # AWS 문서의 예시 키. 조각을 이어 붙인다
+OUT_SECRETS = (AWS_KEY, GLSA, XOXB, EMAIL, CARD, ACCOUNT)
+with tempfile.TemporaryDirectory() as tmp:
+    clean = repo(tmp, "clean", "feat/x")
+    open(os.path.join(clean, "README.md"), "a").write("둘째 줄 · " + MASKED + "\n")
+    sh(clean, "git", "add", "-A")
+    staged = repo(tmp, "staged", "feat/x")
+    open(os.path.join(staged, "notes.md"), "w").write("첫 줄\n키 " + AWS_KEY + "\n")
+    sh(staged, "git", "add", "-A")
+    unstaged = repo(tmp, "unstaged", "feat/x")
+    open(os.path.join(unstaged, "README.md"), "a").write("계정 " + ACCOUNT + "\n")
+    untracked = repo(tmp, "untracked", "feat/x")
+    open(os.path.join(untracked, "new.txt"), "w").write("토큰 " + GLSA + "\n")
+    removed = repo(tmp, "removed", "feat/x", {"old.md": "키 " + AWS_KEY + "\n남는 줄\n"})
+    open(os.path.join(removed, "old.md"), "w").write("남는 줄\n")
+    sh(removed, "git", "add", "-A")
+    open(os.path.join(clean, "body.md"), "w").write("## 영향\n없음\n")
+    open(os.path.join(staged, "body.md"), "w").write("카드 " + CARD + "\n")
+    h2_cases = [
+        ("PR 본문의 AWS 예시 키", "gh pr create --title x --body '키는 %s 다'" % AWS_KEY, "deny", clean),
+        ("PR 본문 heredoc 의 Grafana 토큰", "gh pr create --title x --body \"$(cat <<'EOF'\n토큰 %s\nEOF\n)\"" % GLSA, "deny", clean),
+        ("PR 제목의 Slack 토큰", "gh pr edit 3 --title 'fix %s'" % XOXB, "deny", clean),
+        ("PR 댓글의 이메일", "gh pr comment 12 --body '담당 %s'" % EMAIL, "deny", clean),
+        ("Issue 본문의 AWS 계정 ID", "gh issue create --title x --body '계정 %s'" % ACCOUNT, "deny", clean),
+        ("Issue 댓글의 카드번호", "gh issue comment 5 --body '%s'" % CARD, "deny", clean),
+        ("본문 파일(--body-file)의 카드번호", "gh pr create --title x --body-file body.md", "deny", staged),
+        ("env 로 감싼 gh", "env -u GH_TOKEN -u GITHUB_TOKEN gh pr create --title x --body '%s'" % AWS_KEY, "deny", clean),
+        ("커밋 메시지의 토큰", "git commit -m 'fix: %s 를 지운다'" % XOXB, "deny", clean),
+        ("스테이징된 변경의 키", "git commit -m 'docs: 메모'", "deny", staged),
+        ("git commit -a 가 올릴 변경의 계정 ID", "git commit -am 'docs: 메모'", "deny", unstaged),
+        ("같은 명령의 git add 가 올릴 새 파일의 토큰", "git add new.txt && git commit -m 'docs: 메모'", "deny", untracked),
+        ("git add -A 가 올릴 새 파일의 토큰", "git add -A && git commit -m 'docs: 메모'", "deny", untracked),
+        ("git -C 로 가리킨 저장소의 스테이징", "git -C %s commit -m 'docs: 메모'" % staged, "deny", clean),
+        ("비밀 형태가 없는 PR 본문 (kubectl 글자 · UUID · 멘션 · 마스킹된 카드)", PR_BODY, "none", clean),
+        ("본문 파일에 비밀 형태 없음", "gh pr create --title x --body-file body.md", "none", clean),
+        ("Co-Authored-By 의 noreply 주소", COMMIT_MSG, "none", clean),
+        ("비밀 형태가 없는 스테이징", "git commit -m 'docs: 둘째 줄'", "none", clean),
+        ("지워진 줄에 든 키는 보지 않는다", "git commit -m 'fix: 키를 지운다'", "none", removed),
+        ("스테이징하지 않은 변경은 commit -m 에 들어가지 않는다", "git commit -m 'docs: 메모' --allow-empty", "none", unstaged),
+        ("ssh 원격 주소", "git remote add up git@github.com:o/r.git && git commit -m 'chore: 원격'", "none", clean),
+        ("조회 · push 는 보지 않는다", "gh pr list --state open; git log --oneline -3; git push -u origin feat/x", "none", staged),
+        ("gh 가 아닌 명령에 든 글자", "echo 'gh pr create --body %s' | wc -c" % "x", "none", clean),
+        ("따옴표가 안 맞는 gh pr → 승인", "gh pr create --title 'x", "ask", clean),
+    ]
+    table("H2 outbound-secret-gate.py", H2, h2_cases, must="민감 정보 제거", never=OUT_SECRETS)
+
+    # /guardrail-check 가 쓰는 점검: 본문 초안 + 이 브랜치의 변경. 종료 코드 0 없음 · 1 있음 · 2 확인 못 함
+    def scan(cwd, *args):
+        p = subprocess.run([sys.executable, os.path.join(ROOT, H2), "--check"] + list(args), cwd=cwd, env=GIT_ENV,
+                           capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+    code, out = scan(clean, "--base", "HEAD", "--body-file", "body.md")
+    result(code == 0 and out.strip().splitlines()[-1].startswith("비밀 형태 0곳"), "--check: 비밀 형태가 없으면 0", out)
+    code, out = scan(staged, "--base", "HEAD")
+    result(code == 1 and "notes.md:2" in out and not any(s in out for s in OUT_SECRETS), "--check: 변경에 키가 있으면 1 (자리만 찍는다)")
+    code, out = scan(untracked, "--base", "HEAD")
+    result(code == 1 and "new.txt:1" in out, "--check: 아직 git add 하지 않은 새 파일도 본다")
+    code, out = scan(staged, "--body-file", "body.md")
+    result(code == 1 and "body.md:1" in out and not any(s in out for s in OUT_SECRETS), "--check: 본문 초안의 카드번호는 1")
+    code, out = scan(clean, "--base", "no-such-branch")
+    result(code == 2, "--check: 기준 브랜치를 못 찾으면 2 (통과로 바꾸지 않는다)", out)
+    code, out = scan(clean, "--body-file", "missing.md")
+    result(code == 2, "--check: 본문 파일이 없으면 2", out)
+
+# ── 7. H3 deploy-branch-push-gate.py — 배포 브랜치 push (T12 · D2) ───────────────────────────────────
+H3 = ".claude/hooks/deploy-branch-push-gate.py"
+with tempfile.TemporaryDirectory() as tmp:
+    deploy = repo(tmp, "deploy", "part3")
+    feat = repo(tmp, "feat", "feat/x")
+    sh(tmp, "git", "clone", "-q", deploy, "tracking")
+    tracking = os.path.join(tmp, "tracking")
+    sh(tracking, "git", "switch", "-q", "-c", "feat/z", "--track", "origin/part3")
+    sh(tracking, "git", "config", "push.default", "upstream")
+    plain = os.path.join(tmp, "plain")
+    os.mkdir(plain)
+    h3_cases = [
+        ("part3 에서 대상 없는 push", "git push", "deny", deploy),
+        ("part3 에서 원격만 적은 push", "git push origin", "deny", deploy),
+        ("part3 에서 -u origin", "git push -u origin", "deny", deploy),
+        ("part3 에서 HEAD 를 미는 push", "git push origin HEAD", "deny", deploy),
+        ("part3 에서 커밋 뒤에 이어 붙인 push", "git commit -m x && git push", "deny", deploy),
+        ("part3 에서 셸에 문자열로", "bash -c 'git push'", "deny", deploy),
+        ("part3 에서 env 로 감싼 push", "env -u GH_TOKEN git push", "deny", deploy),
+        ("작업 브랜치에서 part3 를 적은 push", "git push origin part3", "deny", feat),
+        ("글자가 다른 형태 (git -C . push)", "git -C . push origin HEAD:part3", "deny", feat),
+        ("refs/heads/part3", "git push origin feat/x:refs/heads/part3", "deny", feat),
+        ("강제 refspec", "git push origin +feat/x:part3", "deny", feat),
+        ("배포 브랜치 지우기", "git push origin --delete part3", "deny", feat),
+        ("모든 브랜치", "git push --all origin", "deny", feat),
+        ("git -C 로 가리킨 저장소가 part3", "git -C %s push" % deploy, "deny", feat),
+        ("폴더를 옮긴 뒤의 push", "cd %s && git push" % deploy, "deny", feat),
+        ("upstream 이 part3 · push.default=upstream 인 작업 브랜치", "git push", "deny", tracking),
+        ("저장소가 아닌 곳의 대상 없는 push → 승인", "git push", "ask", plain),
+        ("작업 브랜치의 대상 없는 push", "git push", "none", feat),
+        ("작업 브랜치 push (-u)", "git push -u origin feat/x", "none", feat),
+        ("이름에 part3 이 든 작업 브랜치", "git push origin docs/part3-notes", "none", feat),
+        ("태그만", "git push --tags", "none", deploy),
+        ("part3 에 있어도 다른 브랜치를 적은 push", "git push origin feat/x", "none", deploy),
+        ("브랜치를 만든 뒤 그 브랜치를 push", "git switch -c feat/y && git push -u origin feat/y", "none", deploy),
+        ("브랜치를 만든 뒤 대상 없는 push", "git switch -c feat/y && git push", "none", deploy),
+        ("커밋 메시지 안의 글자", "git commit -m 'docs: git push origin part3 는 막힌다'", "none", deploy),
+        ("PR 본문 안의 글자", PR_BODY, "none", deploy),
+        ("push 가 아닌 git", "git status; git log origin/part3..HEAD --oneline", "none", deploy),
+    ]
+    table("H3 deploy-branch-push-gate.py", H3, h3_cases, must="작업 브랜치")
+
+# 네 Hook 모두: 실패하면 승인을 묻는다. 명령이 없으면 말하지 않는다. .claude/hooks 에 캐시 파일을 남기지 않는다.
+print("\n== 가드레일 Hook 공통")
+for path in (H1, H2, H3):
+    for name, stdin, want in [("입력이 JSON 이 아님 → 승인", "not json", "ask"), ("입력이 배열 → 승인", "[]", "ask"),
+                              ("command 없음 → 말하지 않음", json.dumps({"tool_name": "Bash", "tool_input": {}}), "none")]:
+        p = subprocess.run([sys.executable, path], input=stdin, capture_output=True, text=True)
+        got = json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"] if p.stdout.strip() else "none"
+        result(p.returncode == 0 and got == want, "%s: %s" % (os.path.basename(path), name), "판정 %s" % got)
+result(not os.path.exists(".claude/hooks/__pycache__"), "Hook 이 .claude/hooks/__pycache__ 를 남기지 않는다")
+bash_hooks = [h["command"] for m in json.load(open(".claude/settings.json"))["hooks"]["PreToolUse"] if m["matcher"] == "Bash"
+              for h in m["hooks"]]
+for path in (KUBE, H1, H2, H3):
+    result(any(c.endswith("/" + path) for c in bash_hooks) and os.access(path, os.X_OK),
+           "%s 가 PreToolUse(Bash)에 걸려 있고 실행 권한이 있다" % os.path.basename(path))
 
 print("\n%d개 중 %d개 실패" % (total, failed))
 sys.exit(1 if failed else 0)

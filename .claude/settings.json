@@ -69,8 +69,10 @@
       "Edit(/.claude/**)",
       "Edit(/.mcp.json)",
       "Edit(/scripts/headless/**)",
+      "Edit(/scripts/mcp/**)",
       "Edit(/tests/hooks/**)",
-      "Edit(/.github/CODEOWNERS)"
+      "Edit(/.github/CODEOWNERS)",
+      "Edit(/.github/workflows/**)"
     ],
     "deny": [
       "mcp__slack__slack_search_public",
@@ -180,7 +182,10 @@
         "hooks": [
           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-kube-context.sh" },
           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/sg-change-gate.py", "timeout": 10 },
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/secret-read-gate.py", "timeout": 10 }
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/secret-read-gate.py", "timeout": 10 },
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/protected-write-gate.py", "timeout": 10 },
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/outbound-secret-gate.py", "timeout": 15 },
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/deploy-branch-push-gate.py", "timeout": 10 }
         ]
       },
       {

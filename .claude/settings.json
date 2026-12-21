@@ -8,7 +8,6 @@
       "Bash(terraform validate:*)",
       "Bash(terraform init:*)",
       "Bash(terraform plan:*)",
-      "Bash(terraform show:*)",
       "Bash(tflint:*)",
       "Bash(checkov:*)",
       "Bash(kubectl get:*)",
@@ -166,7 +165,10 @@
       "Read(./.env)",
       "Read(~/.aws/**)",
       "Read(~/.kube/**)",
-      "Read(./course/**)"
+      "Read(./course/**)",
+      "Read(./**/tfplan*)",
+      "Read(./**/backend.hcl)",
+      "Read(./**/.env.*)"
     ],
     "disableBypassPermissionsMode": "disable",
     "disableAutoMode": "disable"
@@ -177,7 +179,8 @@
         "matcher": "Bash",
         "hooks": [
           { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-kube-context.sh" },
-          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/sg-change-gate.py", "timeout": 10 }
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/sg-change-gate.py", "timeout": 10 },
+          { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/secret-read-gate.py", "timeout": 10 }
         ]
       },
       {

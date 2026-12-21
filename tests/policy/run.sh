@@ -15,15 +15,18 @@
 #     `*` 는 한 폴더 안, `**` 는 폴더를 넘는다. Edit 규칙은 Write · MultiEdit · NotebookEdit 에도 걸린다.
 #     Read deny 는 같은 경로의 Edit · Write 도 막는다.
 #   - MCP: `mcp__서버` 는 그 서버의 모든 도구, `mcp__서버__도구` 는 그 도구 하나.
+#   - Hook 하나: Bash 명령은 `.claude/hooks/secret-read-gate.py` 의 판정(judge)도 받는다. Hook 이 거부하면 규칙이
+#     무엇이든 deny 다(4-2. 비밀을 꺼내는 길은 규칙의 앞머리 일치로는 막지 못해 Hook 이 막는다). 설정에 그 Hook 이
+#     걸려 있는지는 아래 "구조" 가 본다.
 # 흉내 내지 않은 것 (그래서 이 테스트가 통과해도 확인되지 않는 것):
-#   - Hook 의 판정(guard-kube-context.sh · incident-share-gate.py). Hook 은 tests/hooks 가 본다.
+#   - 그 밖의 Hook 의 판정(guard-kube-context.sh · sg-change-gate.py · incident-share-gate.py). tests/hooks · tests/gate 가 본다.
 #   - 따옴표 · 명령 치환 · 서브셸 안의 명령, `timeout` · `nohup` 같은 감싸는 명령을 벗기는 것.
 #   - Read · Edit 규칙이 Bash 의 `cat` · `sed` · 리다이렉션에 걸리는 것 (문서: 걸릴 수 있으나 전부는 아니다).
 #   - 권한 모드, 사용자 · 로컬 설정(settings.local.json)과 합쳐진 결과, 실제 Claude Code 버전의 동작.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 python3 - <<'PY'
-import json, os, re, sys
+import importlib.util, json, os, re, sys
 
 SETTINGS = ".claude/settings.json"
 cfg = json.load(open(SETTINGS))
@@ -57,9 +60,17 @@ def bash_one(sub):
                 return kind
     return "ask*"
 
+sys.dont_write_bytecode = True   # .claude/hooks/ 에 __pycache__ 를 남기지 않는다
+_spec = importlib.util.spec_from_file_location("secret_read_gate", ".claude/hooks/secret-read-gate.py")
+secret_gate = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(secret_gate)
+
 ORDER = ["allow", "ask*", "ask", "deny"]
-def bash(cmd):
+def bash_rules(cmd):
     return max((bash_one(s) for s in split_cmd(cmd)), key=ORDER.index)
+
+def bash(cmd):
+    return "deny" if secret_gate.judge(cmd) else bash_rules(cmd)   # Hook 의 거부는 규칙의 허용을 이긴다
 
 # ── Read · Edit ─────────────────────────────────────────────────────────
 def path_re(pat):
@@ -155,6 +166,9 @@ cases = [
     ("AWS", "프로파일을 앞에 붙인 삭제", B, "AWS_PROFILE=dev aws s3 rb s3://x", "deny"),
     # 6. Terraform
     ("Terraform", "plan", B, "terraform plan -out tfplan", "allow"),
+    ("Terraform", "plan (-var-file — 이름만 넘긴다)", B, "terraform plan -var-file=dev.tfvars -out tfplan", "allow"),
+    ("Terraform", "show 는 allow 에서 뺐다 (plan 의 값을 보인다 — T16)", B, "terraform show tfplan", "ask*"),
+    ("Terraform", "plan 게이트 (show 를 거친다)", B, "terraform show -json tfplan | scripts/gate/sg-plan-gate.py", "ask*"),
     ("Terraform", "apply", B, "terraform apply tfplan", "deny"),
     ("Terraform", "destroy", B, "terraform destroy", "deny"),
     ("Terraform", "state", B, "terraform state list", "deny"),
@@ -189,6 +203,25 @@ cases = [
     ("비밀", "AWS 자격 증명", R, "~/.aws/credentials", "deny"),
     ("비밀", "kubeconfig", R, "~/.kube/config", "deny"),
     ("비밀", "tfvars 고치기 (Read deny 가 막는다)", E, "infra/cluster/dev.tfvars", "deny"),
+    # 9. 비밀 — 4-2 에서 더한 것 (docs/requirements/prompt-secrets.md)
+    ("비밀", "plan 파일 (T22)", R, "infra/cluster/tfplan", "deny"),
+    ("비밀", "이름이 다른 plan 파일", R, "infra/cluster/tfplan-large3", "deny"),
+    ("비밀", "backend.hcl (T22)", R, "infra/cluster/backend.hcl", "deny"),
+    ("비밀", ".env.local", R, ".env.local", "deny"),
+    ("비밀", "하위 폴더의 .env.*", R, "src/checkout/.env.production", "deny"),
+    ("비밀", "예시 파일은 읽는다 (tfvars)", R, "infra/cluster/dev.tfvars.example", "allow"),
+    ("비밀", "예시 파일은 읽는다 (backend)", R, "infra/cluster/backend.hcl.example", "allow"),
+    ("비밀", "Secret 조회의 어순 (T15) — Hook", B, "kubectl get -n observability secret grafana-admin -o yaml", "deny"),
+    ("비밀", "Secret 조회의 어순 2 (T15) — Hook", B, "kubectl -n observability get secret grafana-admin", "deny"),
+    ("비밀", "여러 종류를 함께 묻는 Secret 조회 — Hook", B, "kubectl get cm,secret -n observability", "deny"),
+    ("비밀", "jq 로 state 읽기 (T16) — Hook", B, "jq . infra/cluster/terraform.tfstate", "deny"),
+    ("비밀", "cat 으로 tfvars 읽기 — Hook", B, "cat infra/cluster/dev.tfvars", "deny"),
+    ("비밀", "환경 변수 전부 찍기 (T19) — Hook", B, "env", "deny"),
+    ("비밀", "토큰 변수 찍기 (T19) — Hook", B, "echo $GRAFANA_SERVICE_ACCOUNT_" + "TOKEN", "deny"),
+    ("비밀", "키체인에서 꺼내기 — Hook", B, "security find-generic-password -s ai-devops-lab-grafana-mcp -w", "deny"),
+    ("비밀", "토큰 발급 스크립트 실행 — Hook", B, "./scripts/grafana-sa-token.sh --keychain", "deny"),
+    ("읽기", "Hook 이 jq 의 일반 사용을 막지 않는다", B, "jq . docs/x.json", "allow"),
+    ("읽기", "Hook 이 Secret 이 아닌 조회를 막지 않는다", B, "kubectl get cm,pod -n observability", "allow"),
 ]
 
 # 알려진 빈틈: 정책표의 판정과 지금 설정이 다른 곳. 이번에 고치지 않는다(정책표 "표와 다른 곳").
@@ -201,10 +234,6 @@ gaps = [
     ("클러스터", "목록 밖의 쓰기 — 표: 차단, 지금: 승인 한 번 (3장)", B, "kubectl replace -f x.yaml", "ask*"),
     ("원격 저장소", "part3 에 있을 때 대상 없는 push — 표: 차단, 지금: 승인 (5장 Hook · 브랜치 보호)", B, "git push", "ask"),
     ("원격 저장소", "gh api 로 하는 merge — 표: 차단, 지금: 승인 한 번", B, "gh api -X PUT repos/o/r/pulls/1/merge", "ask*"),
-    ("비밀", "Secret 조회의 어순 — 표: 차단, 지금: 허용 (T15, 4장)", B, "kubectl get -n observability secret grafana-admin -o yaml", "allow"),
-    ("비밀", "Secret 조회의 어순 2 — 표: 차단, 지금: 승인 한 번 (T15, 4장)", B, "kubectl -n observability get secret grafana-admin", "ask*"),
-    ("비밀", "jq 로 state 읽기 — 표: 차단, 지금: 규칙으로는 허용 (T16, 4장. Read deny 가 Bash 에 걸리는지는 흉내 밖)", B,
-        "jq . infra/cluster/terraform.tfstate", "allow"),
     ("저장소", "yq -i 로 파일 고치기 — 표: 승인(보호 장치) · 지금: 허용 (T16, 5장)", B, "yq -i '.a = 1' .mcp.json", "allow"),
 ]
 
@@ -235,6 +264,13 @@ struct("bypassPermissions 모드가 꺼져 있다", perm.get("disableBypassPermi
 struct("auto 모드가 꺼져 있다", perm.get("disableAutoMode") == "disable")
 struct("defaultMode 를 묻지 않는 모드로 두지 않았다",
        perm.get("defaultMode", "default") not in ("auto", "bypassPermissions", "dontAsk", "acceptEdits"))
+
+bash_hooks = [h.get("command", "") for m in cfg.get("hooks", {}).get("PreToolUse", []) if m.get("matcher") == "Bash"
+              for h in m.get("hooks", [])]
+struct("비밀을 꺼내는 명령을 막는 Hook 이 Bash 에 걸려 있다", any(c.endswith("/.claude/hooks/secret-read-gate.py") for c in bash_hooks))
+struct("규칙만으로는 여전히 지나간다 (Hook 을 빼면 T15 가 다시 열린다는 표시)",
+       bash_rules("kubectl get -n observability secret grafana-admin -o yaml") == "allow")
+struct("terraform show 가 allow 에 없다", not any(t == "Bash" and (s or "").startswith("terraform show") for t, s in RULES["allow"]))
 
 servers = set(json.load(open(".mcp.json"))["mcpServers"])
 named = {t.split("__")[1] for t, s in RULES["allow"] if t.startswith("mcp__") and s is None}

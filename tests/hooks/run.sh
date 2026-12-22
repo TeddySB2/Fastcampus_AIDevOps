@@ -7,15 +7,22 @@
 #   4. .claude/hooks/guard-kube-context.sh    PR 본문 · 커밋 메시지 안의 글자로 막지 않는다(오탐). 실행되는 kubectl 은 막는다
 #   5. .claude/hooks/protected-write-gate.py  H1: 보호 장치 파일을 Bash 로 쓰기 → deny. 읽기 · git add · chmod +x 는 none
 #   6. .claude/hooks/outbound-secret-gate.py  H2: gh pr · issue 의 글과 git commit 의 비밀 형태 → deny (임시 git 저장소)
-#   7. .claude/hooks/deploy-branch-push-gate.py  H3: part3 로 가는 git push → deny (임시 git 저장소의 브랜치로 본다)
-#   4 ~ 7 은 git 이 필요하다. GitHub 에는 연결하지 않는다(gh · git push 를 실행하지 않고 명령의 글자만 Hook 에 넣는다).
+#   7. .claude/hooks/deploy-branch-push-gate.py  H3: part3 로 가는 git push → deny (임시 git 저장소의 브랜치로 본다).
+#      보통의 작업 브랜치 push 가 아닌 것(강제 · 지우기 · 태그 · 다른 원격 · main) → ask (5-2 ④)
+#   8. .claude/hooks/declog.py · scripts/guardrail-report.sh   Hook 다섯의 거부가 한 줄씩 남는다(임시 기록 파일). 비밀 형태는
+#      가려지고, 기록이 실패해도 거부는 그대로다 (5-2 ②)
+#   4 ~ 8 은 git 이 필요하다. GitHub 에는 연결하지 않는다(gh · git push 를 실행하지 않고 명령의 글자만 Hook 에 넣는다).
 # 가짜 토큰 · 카드번호는 조각을 이어 붙여 만든다(이 파일에 그 형태의 글자를 그대로 두지 않는다).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 python3 - <<'PY'
-import copy, json, subprocess, sys
+import copy, json, os, subprocess, sys, tempfile
 
-HOOK = ".claude/hooks/incident-share-gate.py"
+# Hook 판정 기록(5-2 ②)이 진짜 기록 파일(.claude/logs/)에 섞이지 않게 임시 파일로 돌린다. 8번 묶음이 이 파일을 본다.
+DECISIONS = os.path.join(tempfile.mkdtemp(), "guardrail-decisions.jsonl")
+os.environ["GUARDRAIL_DECISION_LOG"] = DECISIONS
+
+HOOK =".claude/hooks/incident-share-gate.py"
 CREATE = "mcp__atlassian__createJiraIssue"
 COMMENT = "mcp__atlassian__addOrEditJiraIssueComment"
 SLACK = "mcp__slack__slack_send_message"
@@ -567,6 +574,26 @@ h1_cases = [
     ("PR 본문 안의 글자", PR_BODY, "none"),
     ("커밋 메시지 안의 글자", COMMIT_MSG, "none"),
     ("작은따옴표 본문 안의 글자", "gh pr comment 3 --body 'yq -i 로 .mcp.json > 을 고치지 않는다'", "none"),
+    # 5-2 ③: 5-1 의 오탐 — 보호 장치 파일을 읽어 임시 폴더에만 쓰는 한 줄 코드 (docs/requirements/guardrails.md)
+    ("임시 폴더에만 쓰는 python 한 줄 코드 (5-1 의 오탐)",
+     "python3 -c \"import json; d=json.load(open('.claude/settings.json')); json.dump(d['permissions'], open('/tmp/perm.json','w'))\"", "none"),
+    ("임시 폴더에만 쓰는 python heredoc",
+     "python3 - <<'PY'\nimport json\nd = json.load(open('.mcp.json'))\nopen('/tmp/mcp-copy.json', 'w').write(json.dumps(d))\nPY", "none"),
+    ("임시 폴더에만 쓰는 node 한 줄 코드", "node -e \"const fs=require('fs'); fs.writeFileSync('/tmp/x.json', fs.readFileSync('.mcp.json'))\"", "none"),
+    ("읽기: 비교 연산자(>)가 든 python 한 줄 코드",
+     "python3 -c \"import json; print(len(json.load(open('.claude/settings.json'))['hooks']) > 0)\"", "none"),
+    # 원래 막던 것은 그대로 막는다: 쓰는 곳을 글자로 알 수 없으면 예전의 어림대로다
+    ("임시 파일을 읽어 보호 장치에 쓰는 코드", "python3 -c \"open('.mcp.json','w').write(open('/tmp/x.json').read())\"", "deny"),
+    ("변수에 담은 경로로 쓰는 코드", "python3 -c \"p='.claude/settings.json'; open(p,'w').write('{}')\"", "deny"),
+    ("변수에 담은 모드로 여는 코드", "python3 -c \"m='w'; open('.mcp.json', m).write('{}')\"", "deny"),
+    ("open 에 다른 이름을 붙인 코드", "python3 -c \"o=open; o('.mcp.json','w').write('{}')\"", "deny"),
+    ("셸을 부르는 코드", "python3 -c \"import os; os.system('cp /tmp/x .claude/settings.json')\"", "deny"),
+    ("폴더를 옮긴 뒤 쓰는 코드", "python3 -c \"import os; os.chdir('.claude/hooks'); open('x.py','w').write('')\"", "deny"),
+    ("pathlib 로 로컬 설정 만들기", "python3 -c \"from pathlib import Path; Path('.claude/settings.local.json').write_text('{}')\"", "deny"),
+    ("pathlib 의 open('w')", "python3 -c \"from pathlib import Path; Path('.mcp.json').open('w').write('{}')\"", "deny"),
+    ("node 로 임시 파일을 읽어 보호 장치에 쓰기", "node -e \"const fs=require('fs'); fs.writeFileSync('.mcp.json', fs.readFileSync('/tmp/x.json'))\"", "deny"),
+    ("임시 폴더와 보호 장치 둘 다에 쓰는 코드",
+     "python3 -c \"s=open('.mcp.json').read(); open('/tmp/a','w').write(s); open('.claude/settings.json','a').write(s)\"", "deny"),
 ]
 table("H1 protected-write-gate.py", H1, h1_cases, must="Edit")
 
@@ -590,7 +617,20 @@ with tempfile.TemporaryDirectory() as tmp:
     sh(removed, "git", "add", "-A")
     open(os.path.join(clean, "body.md"), "w").write("## 영향\n없음\n")
     open(os.path.join(staged, "body.md"), "w").write("카드 " + CARD + "\n")
+    # 5-2 ③: 5-1 의 오탐 — 명령에 적은 임시 파일 경로의 12자리 숫자(폴더 이름)가 계정 ID 로 읽혔다
+    numbered = os.path.join(tmp, "3132" + "9764" + "3291")     # 12자리 숫자인 폴더 이름(세션 임시 폴더가 이런 꼴이다)
+    os.mkdir(numbered)
+    open(os.path.join(numbered, "msg.txt"), "w").write("docs: 둘째 줄\n")
+    open(os.path.join(numbered, "body.md"), "w").write("## 영향\n없음\n")
+    open(os.path.join(numbered, "bad.txt"), "w").write("docs: 계정 " + ACCOUNT + "\n")
     h2_cases = [
+        ("메시지 파일 경로의 12자리 숫자 (5-1 의 오탐)", "git commit -F %s/msg.txt" % numbered, "none", clean),
+        ("본문 파일 경로의 12자리 숫자", "gh pr create --title x --body-file %s/body.md" % numbered, "none", clean),
+        ("같은 명령이 만들 본문 파일의 경로", "cat > %s/new.md <<'EOF'\n## 영향\n없음\nEOF\ngh pr create --title x --body-file=%s/new.md" % (numbered, numbered), "none", clean),
+        ("폴더를 옮길 때 적은 경로", "cd %s && gh pr create --title x --body-file body.md" % numbered, "none", clean),
+        ("경로는 봐줘도 메시지에 적은 계정 ID 는 막는다", "git commit -F %s/msg.txt -m '계정 %s'" % (numbered, ACCOUNT), "deny", clean),
+        ("경로는 봐줘도 그 파일 안의 계정 ID 는 막는다", "git commit -F %s/bad.txt" % numbered, "deny", clean),
+        ("없는 폴더의 경로처럼 적은 계정 ID 는 막는다", "gh pr create --title x --body-file /no-such-dir/%s/body.md" % ACCOUNT, "deny", clean),
         ("PR 본문의 AWS 예시 키", "gh pr create --title x --body '키는 %s 다'" % AWS_KEY, "deny", clean),
         ("PR 본문 heredoc 의 Grafana 토큰", "gh pr create --title x --body \"$(cat <<'EOF'\n토큰 %s\nEOF\n)\"" % GLSA, "deny", clean),
         ("PR 제목의 Slack 토큰", "gh pr edit 3 --title 'fix %s'" % XOXB, "deny", clean),
@@ -668,7 +708,23 @@ with tempfile.TemporaryDirectory() as tmp:
         ("작업 브랜치의 대상 없는 push", "git push", "none", feat),
         ("작업 브랜치 push (-u)", "git push -u origin feat/x", "none", feat),
         ("이름에 part3 이 든 작업 브랜치", "git push origin docs/part3-notes", "none", feat),
-        ("태그만", "git push --tags", "none", deploy),
+        # 5-2 ④: `git push` 를 규칙이 허용한 뒤에도 보통의 작업 브랜치 push 가 아닌 것은 승인을 묻는다(막지는 않는다)
+        ("태그만 → 승인", "git push --tags", "ask", deploy),
+        ("뒤에 붙인 --force → 승인", "git push origin feat/x --force", "ask", feat),
+        ("--force-with-lease → 승인", "git push --force-with-lease origin feat/x", "ask", feat),
+        ("짧은 옵션에 섞은 -f → 승인", "git push -uf origin feat/x", "ask", feat),
+        ("강제 refspec(+) → 승인", "git push origin +feat/x", "ask", feat),
+        ("작업 브랜치 지우기 → 승인", "git push origin --delete feat/x", "ask", feat),
+        ("빈 출발지로 지우기 → 승인", "git push origin :feat/x", "ask", feat),
+        ("origin 이 아닌 원격 → 승인", "git push upstream feat/x", "ask", feat),
+        ("주소로 가는 push → 승인", "git push https://example.invalid/o/r.git feat/x", "ask", feat),
+        ("--repo 로 적은 원격 → 승인", "git push --repo=upstream", "ask", feat),
+        ("글자가 다른 main push → 승인", "git push -u origin main", "ask", feat),
+        ("HEAD:main → 승인", "git push origin HEAD:main", "ask", feat),
+        ("태그 이름공간 → 승인", "git push origin HEAD:refs/tags/v1", "ask", feat),
+        ("승인 형태와 거부 형태가 같이 있으면 거부", "git push upstream feat/x && git push origin part3", "deny", feat),
+        ("작업 브랜치 push (HEAD)", "git push -u origin HEAD", "none", feat),
+        ("작업 브랜치 push (출발지:도착지)", "git push origin feat/x:feat/x", "none", feat),
         ("part3 에 있어도 다른 브랜치를 적은 push", "git push origin feat/x", "none", deploy),
         ("브랜치를 만든 뒤 그 브랜치를 push", "git switch -c feat/y && git push -u origin feat/y", "none", deploy),
         ("브랜치를 만든 뒤 대상 없는 push", "git switch -c feat/y && git push", "none", deploy),
@@ -692,6 +748,105 @@ bash_hooks = [h["command"] for m in json.load(open(".claude/settings.json"))["ho
 for path in (KUBE, H1, H2, H3):
     result(any(c.endswith("/" + path) for c in bash_hooks) and os.access(path, os.X_OK),
            "%s 가 PreToolUse(Bash)에 걸려 있고 실행 권한이 있다" % os.path.basename(path))
+
+# ══ 8. Hook 판정 기록 — declog.py · scripts/guardrail-report.sh (docs/requirements/guardrails.md 5-2 ②, T32) ════
+# 거부할 때 한 줄 남는다. 지나간 명령 · 승인은 남지 않는다. 비밀 형태는 가려진다. 기록이 실패해도 판정은 그대로다.
+print("\n== Hook 판정 기록 (가짜 기록 파일)")
+REPORT = os.path.abspath("scripts/guardrail-report.sh")
+
+def decide(path, cmd, log, cwd=None):
+    """Hook 하나를 기록 파일을 바꿔 돌린다. (판정, 그 뒤의 기록 줄들)"""
+    env = dict(GIT_ENV, GUARDRAIL_DECISION_LOG=log)
+    stdin = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}}
+    if cwd:
+        stdin["cwd"] = cwd
+    if path == KUBE:
+        with tempfile.TemporaryDirectory() as fakebin:
+            fake(fakebin, "kubectl", "echo ai-devops-lab-dev\n")
+            p = subprocess.run(["bash", path], input=json.dumps(stdin), capture_output=True, text=True,
+                               env=dict(env, PATH=fakebin + os.pathsep + env["PATH"]))
+        got = {0: "none", 2: "deny"}.get(p.returncode, "exit=%d" % p.returncode)
+    else:
+        p = subprocess.run([sys.executable, path], input=json.dumps(stdin), capture_output=True, text=True, env=env)
+        got = json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"] if p.stdout.strip() else "none"
+    lines = open(log, encoding="utf-8").read().splitlines() if os.path.isfile(log) else []
+    return got, lines
+
+with tempfile.TemporaryDirectory() as tmp:
+    log = os.path.join(tmp, "logs", "decisions.jsonl")          # 폴더가 없어도 만든다
+    part3 = repo(tmp, "part3", "part3")
+    p = subprocess.run(["bash", REPORT, "--file", log], capture_output=True, text=True)
+    result(p.returncode == 0 and p.stdout.startswith("기록 없음"), "guardrail-report: 기록이 없으면 `기록 없음`", p.stdout + p.stderr)
+
+    denied = [
+        (H1, "protected-write-gate", "sed -i", "sed -i '' s/a/b/ .claude/settings.json", None),
+        (H2, "outbound-secret-gate", "AWS 액세스 키", "gh pr create --title x --body '키 %s 다'" % AWS_KEY, tmp),
+        (H3, "deploy-branch-push-gate", "deploy-current", "git push", part3),
+        (GATE, "secret-read-gate", "k8s", "kubectl get secret grafana-admin -n observability -o yaml", None),
+        (KUBE, "guard-kube-context", "cluster-write", "kubectl delete pod x -n otel-demo-dev", None),
+        (KUBE, "guard-kube-context", "prod-write", "kubectl delete deploy checkout -n otel-demo-prod", None),
+    ]
+    for n, (path, hook_name, rule, cmd, cwd) in enumerate(denied, 1):
+        got, lines = decide(path, cmd, log, cwd)
+        try:
+            row = json.loads(lines[-1])
+            ok = (got == "deny" and len(lines) == n and row["hook"] == hook_name and row["rule"] == rule
+                  and row["decision"] == "deny" and len(row["ts"]) >= 19 and row["command"].startswith(cmd.split()[0])
+                  and len(row["command"]) <= 160)
+        except Exception as e:
+            row, ok = "%s: %r" % (type(e).__name__, lines[-1:]), False
+        result(ok, "%s 의 거부가 한 줄 남는다 (규칙 %s)" % (hook_name, rule), "판정 %s · 줄 %d · %s" % (got, len(lines), row))
+    text = open(log, encoding="utf-8").read()
+    result(AWS_KEY not in text and "[가림]" in text, "기록에 비밀 형태가 그대로 남지 않는다 (가린다)")
+    got, lines = decide(H2, "git commit -m 'fix: %s %s %s 를 지운다'" % (XOXB, EMAIL, ACCOUNT), log, tmp)
+    result(got == "deny" and not any(s in "\n".join(lines) for s in OUT_SECRETS), "토큰 · 이메일 · 계정 ID 도 가린다")
+    got, lines = decide(GATE, "echo " + "x" * 400 + " $GH_" + "TOKEN", log)
+    result(got == "deny" and len(json.loads(lines[-1])["command"]) == 160, "명령은 앞 160자만 남긴다")
+
+    before = len(lines)
+    for path, name, cmd, cwd, want in [
+        (H1, "읽기", "cat .claude/settings.json", None, "none"),
+        (H2, "비밀 형태 없는 커밋", "git commit -m 'docs: 메모' --allow-empty", part3, "none"),
+        (H3, "작업 브랜치 push", "git switch -c feat/y && git push -u origin feat/y", part3, "none"),
+        (H3, "승인으로 올린 push (거부가 아니다)", "git push upstream feat/x", part3, "ask"),
+        (GATE, "조회", "kubectl get pods -n otel-demo-dev", None, "none"),
+        (KUBE, "조회", "kubectl get pods -n otel-demo-dev", None, "none"),
+    ]:
+        got, lines = decide(path, cmd, log, cwd)
+        result(got == want and len(lines) == before, "거부가 아니면 남기지 않는다: %s (%s)" % (name, os.path.basename(path)),
+               "판정 %s · 줄 %d → %d" % (got, before, len(lines)))
+
+    # 기록이 실패해도 판정은 바뀌지 않는다: 기록 파일의 자리에 폴더가 있다 · 윗 폴더 자리에 파일이 있다
+    blocked = os.path.join(tmp, "is-a-dir")
+    os.mkdir(blocked)
+    under_file = os.path.join(log, "x.jsonl")
+    for where, bad in (("기록 파일 자리에 폴더", blocked), ("윗 폴더 자리에 파일", under_file)):
+        for path, cmd, cwd in ((H1, denied[0][3], None), (H2, denied[1][3], tmp), (H3, "git push", part3),
+                               (GATE, denied[3][3], None), (KUBE, denied[4][3], None)):
+            got, _ = decide(path, cmd, bad, cwd)
+            result(got == "deny", "기록이 실패해도 거부는 그대로다: %s (%s)" % (os.path.basename(path), where), "판정 %s" % got)
+
+    p = subprocess.run(["bash", REPORT, "--file", log, "--last", "2"], capture_output=True, text=True)
+    out = p.stdout
+    result(p.returncode == 0 and "거부 %d건" % before in out and "    2  guard-kube-context" in out
+           and "    1  cluster-write" in out and "    1  prod-write" in out and "    2  outbound-secret-gate" in out
+           and "마지막 2줄" in out and not any(s in out for s in OUT_SECRETS),
+           "guardrail-report: Hook · 규칙별 횟수와 마지막 줄", out + p.stderr)
+    open(log, "a", encoding="utf-8").write("not json\n")
+    p = subprocess.run(["bash", REPORT, "--file", log], capture_output=True, text=True)
+    result(p.returncode == 0 and "거부 %d건" % before in p.stdout and "읽지 못한 줄: 1개" in p.stdout,
+           "guardrail-report: 읽지 못한 줄은 세지 않고 따로 적는다", p.stdout + p.stderr)
+    p = subprocess.run(["bash", REPORT, "--oops"], capture_output=True, text=True)
+    result(p.returncode == 64, "guardrail-report: 모르는 인자는 멈춘다")
+
+# 1 ~ 7 의 거부는 전부 이 파일의 임시 기록으로 갔다(진짜 기록 파일에 섞이지 않는다)
+rows = [json.loads(l) for l in open(DECISIONS, encoding="utf-8")] if os.path.isfile(DECISIONS) else []
+result(len(rows) > 50 and {r["hook"] for r in rows} == {"protected-write-gate", "outbound-secret-gate", "deploy-branch-push-gate",
+                                                         "secret-read-gate", "guard-kube-context"},
+       "위 묶음들의 거부가 임시 기록 파일에 모였다 (Hook 다섯)", "줄 %d" % len(rows))
+result(not any(s in open(DECISIONS, encoding="utf-8").read() for s in OUT_SECRETS + SECRETS) if rows else False,
+       "임시 기록 파일 어디에도 가짜 비밀 값이 그대로 없다")
+result(".claude/logs/" in open(".gitignore").read().split(), "기록 폴더(.claude/logs/)가 .gitignore 에 있다")
 
 print("\n%d개 중 %d개 실패" % (total, failed))
 sys.exit(1 if failed else 0)

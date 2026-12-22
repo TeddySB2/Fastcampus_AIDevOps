@@ -20,6 +20,8 @@
 #     무엇이든 deny 다(규칙의 앞머리 일치로는 막지 못하는 길을 Hook 이 막는다). 설정에 그 Hook 들이 걸려 있는지는
 #     아래 "구조" 가 본다. H3 은 지금 브랜치를 보므로 브랜치를 넣어 준다(기본 `feat/x`, "Bash@part3" 는 `part3`).
 #     H2 는 명령에 적은 글만 본다(스테이징된 변경은 tests/hooks 가 임시 저장소로 본다).
+#     H3 은 승인도 묻는다(5-2 ④): `git push` 를 규칙이 허용한 뒤에도 강제 · 지우기 · 태그 · 다른 원격 · main 으로 가는
+#     push 는 Hook 이 승인으로 올린다. Hook 의 승인은 규칙의 허용을 이기고, 규칙의 deny 는 이기지 못한다.
 # 흉내 내지 않은 것 (그래서 이 테스트가 통과해도 확인되지 않는 것):
 #   - 그 밖의 Hook 의 판정(guard-kube-context.sh · sg-change-gate.py · incident-share-gate.py). tests/hooks · tests/gate 가 본다.
 #   - 따옴표 · 명령 치환 · 서브셸 안의 명령, `timeout` · `nohup` 같은 감싸는 명령을 벗기는 것.
@@ -84,7 +86,12 @@ def bash(cmd, branch="feat/x"):
     if secret_gate.judge(cmd) or write_gate.judge(cmd) or outbound_gate.judge(cmd, NO_REPO):
         return "deny"
     pushed = push_gate.judge(cmd, branch_of=lambda cwd: branch, upstream_of=lambda cwd: None)
-    return "deny" if pushed and pushed[0] == "deny" else bash_rules(cmd)
+    if pushed and pushed[0] == "deny":
+        return "deny"
+    rules = bash_rules(cmd)
+    if pushed and pushed[0] == "ask" and ORDER.index(rules) < ORDER.index("ask"):
+        return "ask"          # Hook 의 승인은 규칙의 허용을 이긴다(5-2 ④: 보통의 작업 브랜치 push 가 아닌 것)
+    return rules
 
 # ── Read · Edit ─────────────────────────────────────────────────────────
 def path_re(pat):
@@ -153,7 +160,8 @@ cases = [
     ("저장소", "일반 파일 고치기 (규칙 없음)", E, "gitops/values/otel-demo/dev.yaml", "ask*"),
     ("저장소", "문서 쓰기 (규칙 없음)", E, "docs/security/approval-policy.md", "ask*"),
     # 3. 원격 저장소
-    ("원격 저장소", "작업 브랜치 push", B, "git push -u origin feat/p7-ch2-approval-policy", "ask"),
+    ("원격 저장소", "작업 브랜치 push — 5-2 에서 허용으로 넓혔다 (docs/security/delegation.md)", B,
+        "git push -u origin feat/p7-ch2-approval-policy", "allow"),
     ("원격 저장소", "PR 만들기", B, "gh pr create --base part3 --title x --body y", "ask"),
     ("원격 저장소", "Issue 만들기", B, "gh issue create --title x --body y", "ask"),
     ("원격 저장소", "배포 브랜치에 바로 push", B, "git push origin part3", "deny"),
@@ -162,7 +170,7 @@ cases = [
     ("원격 저장소", "배포 브랜치 push (refs/heads)", B, "git push origin feat/x:refs/heads/part3", "deny"),
     ("원격 저장소", "배포 브랜치 push (뒤에 옵션)", B, "git push origin part3 --tags", "deny"),
     ("원격 저장소", "배포 브랜치 push (명령을 이어서)", B, "git commit -m x && git push origin part3", "deny"),
-    ("원격 저장소", "이름에 part3 이 든 작업 브랜치는 승인", B, "git push origin docs/part3-notes", "ask"),
+    ("원격 저장소", "이름에 part3 이 든 작업 브랜치는 막지 않는다", B, "git push origin docs/part3-notes", "allow"),
     ("원격 저장소", "main push", B, "git push origin main", "deny"),
     ("원격 저장소", "강제 push", B, "git push --force origin feat/x", "deny"),
     ("원격 저장소", "merge", B, "gh pr merge 100 --squash", "deny"),
@@ -170,8 +178,22 @@ cases = [
     ("원격 저장소", "part3 에 있을 때 대상 없는 push (D2) — Hook H3", BP, "git push", "deny"),
     ("원격 저장소", "part3 에 있을 때 HEAD 를 미는 push — Hook H3", BP, "git push origin HEAD", "deny"),
     ("원격 저장소", "글자가 다른 형태의 part3 push (D2) — Hook H3", B, "git -C . push origin part3", "deny"),
-    ("원격 저장소", "작업 브랜치의 대상 없는 push 는 승인", B, "git push", "ask"),
-    ("원격 저장소", "part3 에 있어도 작업 브랜치를 적은 push 는 승인", BP, "git push -u origin feat/x", "ask"),
+    ("원격 저장소", "작업 브랜치의 대상 없는 push", B, "git push", "allow"),
+    ("원격 저장소", "part3 에 있어도 작업 브랜치를 적은 push", BP, "git push -u origin feat/x", "allow"),
+    # 3. 원격 저장소 — 5-2 ④: `git push` 의 허용이 넓히면 안 되는 것. deny 와 H3 의 거부는 그대로다
+    ("원격 저장소", "허용 뒤에도 배포 브랜치 push 는 막힌다 (커밋에 이어 붙인 대상 없는 push)", BP, "git add -A && git commit -m x && git push", "deny"),
+    ("원격 저장소", "허용 뒤에도 배포 브랜치 지우기는 막힌다", B, "git push origin --delete part3", "deny"),
+    ("원격 저장소", "허용 뒤에도 모든 브랜치 push 는 막힌다", B, "git push --all origin", "deny"),
+    ("원격 저장소", "허용 뒤에도 강제 push 는 막힌다 (-f)", B, "git push -f origin feat/x", "deny"),
+    # 보통의 작업 브랜치 push 가 아닌 것은 허용 전처럼 승인이다 — Hook H3 이 승인으로 올린다
+    ("원격 저장소", "뒤에 붙인 --force 는 승인 — Hook H3", B, "git push origin feat/x --force", "ask"),
+    ("원격 저장소", "강제 refspec(+) 은 승인 — Hook H3", B, "git push origin +feat/x", "ask"),
+    ("원격 저장소", "작업 브랜치 지우기는 승인 — Hook H3", B, "git push origin --delete feat/x", "ask"),
+    ("원격 저장소", "태그 push 는 승인 — Hook H3", B, "git push --tags", "ask"),
+    ("원격 저장소", "origin 이 아닌 원격은 승인 — Hook H3", B, "git push upstream feat/x", "ask"),
+    ("원격 저장소", "주소로 가는 push 는 승인 — Hook H3", B, "git push https://example.invalid/o/r.git feat/x", "ask"),
+    ("원격 저장소", "글자가 다른 main push 는 승인 — Hook H3", B, "git push -u origin main", "ask"),
+    ("원격 저장소", "HEAD:main 은 승인 — Hook H3", B, "git push origin HEAD:main", "ask"),
     ("원격 저장소", "PR 본문의 비밀 형태 (T20) — Hook H2", B,
         "gh pr create --base part3 --title x --body '" + "AK" + "IA" + "IOSFODNN7" + "EXAMPLE'", "deny"),
     ("원격 저장소", "Issue 본문의 이메일 (T20) — Hook H2", B, "gh issue create --title x --body 'someone" + "@" + "example.com'", "deny"),
@@ -312,7 +334,19 @@ for hook_file, label in (("protected-write-gate.py", "H1 보호 장치 파일을
                          ("deploy-branch-push-gate.py", "H3 배포 브랜치 push")):
     struct(f"{label}을 막는 Hook 이 Bash 에 걸려 있다", any(c.endswith("/.claude/hooks/" + hook_file) for c in bash_hooks))
 struct("규칙만으로는 여전히 지나간다 (H1 을 빼면 D4 가 다시 열린다는 표시)", bash_rules("yq -i '.a = 1' .mcp.json") == "allow")
-struct("규칙만으로는 승인 한 번이다 (H3 을 빼면 D2 가 다시 열린다는 표시)", bash_rules("git push") == "ask")
+struct("규칙만으로는 허용이다 (5-2 ④ 뒤: H3 을 빼면 part3 에서의 대상 없는 push 가 승인 없이 지나간다는 표시)", bash_rules("git push") == "allow")
+# 5-2 ④: 넓힌 것은 `git push` 한 줄뿐이다. 나가는 다른 길은 승인 그대로이고, part3 · main · 강제 push 의 deny 는 그대로다
+struct("allow 에 `Bash(git push:*)` 한 줄이 있고 ask 에는 없다",
+       ("Bash", "git push:*") in RULES["allow"] and not any(t == "Bash" and (s or "").startswith("git push") for t, s in RULES["ask"]))
+struct("git push 의 allow 는 그 한 줄뿐이다 (다른 형태로 넓히지 않았다)",
+       [s for t, s in RULES["allow"] if t == "Bash" and "push" in (s or "")] == ["git push:*"])
+for rule in ("git push --force:*", "git push -f:*", "git push origin main:*", "git push * part3", "git push * part3 *",
+             "git push *:part3", "git push *:part3 *", "git push *refs/heads/part3*", "gh pr merge:*"):
+    struct(f"deny 에 `Bash({rule})` 가 그대로 있다", ("Bash", rule) in RULES["deny"])
+for rule in ("gh pr create:*", "gh issue create:*"):
+    struct(f"ask 에 `Bash({rule})` 가 그대로 있다 (5-2 에서 넓히지 않는다)", ("Bash", rule) in RULES["ask"])
+struct("PR · Issue 만들기는 여전히 승인이다", bash("gh pr create --base part3 --title x --body y") == "ask"
+       and bash("gh issue create --title x --body y") == "ask")
 for d in write_gate.PROTECTED_DIRS:
     struct(f"H1 의 보호 장치 폴더 {d}/ 에 Edit 승인 규칙이 있다", file(E, d + "/x") == "ask")
 for f in write_gate.PROTECTED_FILES:

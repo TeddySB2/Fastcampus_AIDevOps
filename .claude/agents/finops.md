@@ -41,7 +41,7 @@ tools: Read, Grep, Glob, Bash, Write, Edit, mcp__grafana__list_datasources, mcp_
 | Prometheus 조회 | Grafana MCP 의 `query_prometheus` 와 목록 조회. 지난 24시간 최고치와 주문 SLO 확인에만 쓴다. 답에 쿼리 · 시간 범위(절대 시각, KST) · 데이터소스를 붙인다. 401 · 연결 오류는 `확인 필요` 다(토큰은 사람이 `scripts/grafana-sa-token.sh` 로 발급한다) |
 | 검증 명령 | `terraform fmt -check` · `validate` · `plan`(읽기), `checkov`, `helm template`, `kubeconform`, `yq` |
 | 파일 쓰기 | `docs/finops/reports/` 와, 개선 PR 에서는 리포트의 "바꿀 파일과 줄" 에 적힌 파일만 |
-| Git | `git switch -c`, `git add`, `git commit`, `git push`, `gh pr create`(push · PR 은 사람 승인). base 브랜치는 최근 merge 위치(`git log`)로 확인한다 |
+| Git | `git switch -c`, `git add`, `git commit`, `git push`, `gh pr create`(PR 은 사람 승인. 작업 브랜치 push 는 승인 없이 되고, 배포 브랜치 · 강제 · 지우기 · 다른 원격은 Hook 이 막거나 승인을 묻는다 — `docs/security/delegation.md` 4장). base 브랜치는 최근 merge 위치(`git log`)로 확인한다 |
 
 쓰기 범위는 도구가 막아 주지 않는다. 위 표 밖의 파일을 고쳐야 할 것 같으면 고치지 않고 멈춰서 알린다.
 

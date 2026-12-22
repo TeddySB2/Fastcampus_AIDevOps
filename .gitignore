@@ -22,3 +22,5 @@ kubeconfig*
 !*.tfvars.example
 # Headless 실행 결과 · 감사 로그 (scripts/headless)
 .headless/
+# Hook 판정 기록 (.claude/hooks/declog.py — docs/requirements/guardrails.md 5-2 ②)
+.claude/logs/

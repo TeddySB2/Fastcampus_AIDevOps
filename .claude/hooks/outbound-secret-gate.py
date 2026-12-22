@@ -20,6 +20,11 @@
 # 형태를 본다. 그래서 보지 못하는 것: 형태가 없는 비밀번호, 이미 커밋된 내용(push 는 보지 않는다), 다른 프로그램이
 #   만든 본문 파일(명령을 실행할 때 생기는 것), `gh api` · 브라우저로 올리는 글, 스크립트 파일 속의 `gh` · `git`.
 # 읽지 못한 명령 · 너무 큰 변경은 승인을 묻는다. Hook 이 죽어도 승인을 묻는다(허용으로 떨어지지 않는다).
+#
+# 명령에 적은 **경로**는 글이 아니다(5-2 ③ 오탐 수정): `-F` · `--body-file` 의 파일, `cd` · `git -C` 의 폴더는 그 이름이
+#   나가지 않는다. `/` 가 들어 있고 그 파일이나 윗 폴더가 실제로 있으면 경로로 보고 그 글자를 빼고 본다(임시 폴더 이름의
+#   12자리 숫자가 계정 ID 로 읽혔다). 파일의 **내용**은 그대로 본다. 실제로 없는 경로처럼 적은 값은 글로 본다.
+# 거부는 한 줄씩 남긴다(declog.py → .claude/logs/guardrail-decisions.jsonl). 기록이 실패해도 판정은 그대로다.
 import importlib.util
 import json
 import os
@@ -32,7 +37,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import cmdparse  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("incident_share_gate", os.path.join(HERE, "incident-share-gate.py"))
+try:
+    import declog  # noqa: E402
+except Exception:      # 기록을 못 해도 판정은 한다
+    declog = None
+
+_spec =importlib.util.spec_from_file_location("incident_share_gate", os.path.join(HERE, "incident-share-gate.py"))
 shapes = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(shapes)
 
@@ -139,27 +149,39 @@ def option_values(args, names):
 def judge(command, cwd=None):
     """테스트가 부르는 입구. [(자리, [종류…])…] — 비어 있으면 통과. 읽지 못하면 ValueError, 너무 크면 TooBig."""
     cwd = cwd or ROOT
-    hits, outbound, adds = [], False, []
+    hits, outbound, adds, named_paths = [], False, [], []
+
+    def named(value, base):
+        """명령에 적은 값이 글이 아니라 경로면 적어 둔다: `/` 가 있고 그 파일이나 윗 폴더가 실제로 있다."""
+        full = os.path.normpath(os.path.join(base, os.path.expanduser(value)))
+        if "/" in value and value.strip("/.") and (os.path.exists(full) or os.path.isdir(os.path.dirname(full))):
+            named_paths.append(value)
+
     for cmd in cmdparse.commands(command):
         args, name = cmd.args, cmd.name
         if name in ("cd", "pushd") and len(args) > 1 and not args[1].startswith("-"):
+            named(args[1], cwd)
             cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(args[1])))
         elif name == "gh" and tuple(args[1:3]) in GH_OUT:
             outbound = True
             for path in option_values(args, ("-F", "--body-file")):
                 if path != "-":
+                    named(path, cwd)
                     found = kinds(read(path, cwd) or "")
                     if found:
                         hits.append(("본문 파일 %s" % path, found))
         elif name == "git":
             cdir, sub, tail = cmdparse.git_parts(args)
             gcwd = os.path.normpath(os.path.join(cwd, cdir)) if cdir else cwd
+            if cdir:
+                named(cdir, cwd)
             if sub == "add":
                 adds.append((gcwd, [a for a in tail if not a.startswith("-")]))
             elif sub == "commit":
                 outbound = True
                 for path in option_values(tail, ("-F", "--file")):
                     if path != "-":
+                        named(path, gcwd)
                         found = kinds(read(path, gcwd) or "")
                         if found:
                             hits.append(("메시지 파일 %s" % path, found))
@@ -173,7 +195,10 @@ def judge(command, cwd=None):
                     hits += scan_diff(acwd, "--", *specs) if specs else scan_diff(acwd)
                     hits += scan_untracked(acwd, specs)
     if outbound:
-        found = kinds(command)
+        text = command
+        for path in sorted(set(named_paths), key=len, reverse=True):      # 경로의 글자는 나가지 않는다
+            text = text.replace(path, " ")
+        found = kinds(text)
         if found:
             hits.insert(0, ("명령에 적은 글(제목 · 본문 · 메시지)", found))
     seen, unique = set(), []
@@ -207,6 +232,8 @@ def main():
     except TooBig as exc:
         respond("ask", "검사할 내용이 너무 크다(%s). 비밀 형태를 확인하지 못했다. 사람이 승인한다." % exc)
     if hits:
+        if declog:
+            declog.record("outbound-secret-gate", ", ".join(sorted({k for _, found in hits for k in found})), command)
         respond("deny", reason(hits))
     sys.exit(0)
 

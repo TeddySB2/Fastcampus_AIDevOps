@@ -13,6 +13,11 @@ if ! cmd=$(printf '%s' "$input" | python3 -B "$here/cmdparse.py" --kube 2>/dev/n
 fi
 [[ -z "$cmd" ]] && exit 0
 
+# 막을 때 한 줄 남긴다(declog.py → .claude/logs/guardrail-decisions.jsonl, 5-2 ②). 기록이 실패해도 판정은 그대로다.
+log_block() {
+  printf '%s' "$input" | python3 -B "$here/declog.py" guard-kube-context "$1" >/dev/null 2>&1 || true
+}
+
 # kubectl / helm / argocd 가 들어간 명령만 검사
 grep -Eq '(^|[;&| ])(kubectl|helm|argocd)( |$)' <<<"$cmd" || exit 0
 
@@ -21,9 +26,11 @@ if grep -Eq "$write_re" <<<"$cmd"; then
   ctx=$(kubectl config current-context 2>/dev/null || echo unknown)
   # product-catalog 같은 이름에 걸리지 않게 prod / production 을 단어 단위로만 본다
   if grep -Eqi '(^|[^[:alnum:]])prod(uction)?([^[:alnum:]]|$)' <<<"$ctx $cmd"; then
+    log_block prod-write
     echo "BLOCKED: prod 컨텍스트/네임스페이스에 대한 쓰기 명령입니다 (context=$ctx). 변경은 PR 로 제안하세요." >&2
     exit 2
   fi
+  log_block cluster-write
   echo "BLOCKED: 클러스터 쓰기 명령은 이 저장소 규칙상 Claude 가 실행하지 않습니다. 명령·영향·롤백 방법을 제시하고 사람에게 맡기세요." >&2
   exit 2
 fi

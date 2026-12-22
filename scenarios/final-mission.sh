@@ -56,18 +56,21 @@ case "${1:-}" in
     ;;
   --off)
     [[ -s "$ANS" ]] || { echo "출제 기록 없음 ($ANS)"; exit 0; }
+    done_ok=1
     if line=$(grep ' drift ' "$ANS"); then
       before=$(awk '{print $6}' <<< "$line")
       if [[ "$(tag_now)" != "$before" ]]; then
         echo "태그가 아직 출제 값이다. 미션에서 코드에 반영하지 않았다면 원래 값($before)으로 돌린다."
-        read -r -p "돌릴까? [y/N] " a
-        [[ "$a" == y ]] && aws eks tag-resource --resource-arn "$(cluster_arn)" --tags "expires=$before" && echo "off: tag expires=$before"
+        a=n; read -r -p "돌릴까? [y/N] " a < /dev/tty || true    # 붙여 넣은 다음 줄을 대답으로 읽지 않게 터미널에서만 받는다
+        [[ "$a" == y ]] && aws eks tag-resource --resource-arn "$(cluster_arn)" --tags "expires=$before"
+        if [[ "$(tag_now)" == "$before" ]]; then echo "off: tag expires=$before"
+        else echo "태그를 돌리지 않았다. 답 파일은 그대로 둔다 (다시 $0 --off)"; done_ok=0; fi
       fi
     fi
-    state=$(gh pr view "$BRANCH" --json state -q .state 2>/dev/null || true)
-    [[ "$state" == OPEN ]] && gh pr close "$BRANCH" --delete-branch && echo "off: 출제 PR 닫음"
+    state=$(gh_ pr view "$BRANCH" --json state -q .state 2>/dev/null || true)
+    [[ "$state" == OPEN ]] && gh_ pr close "$BRANCH" --delete-branch && echo "off: 출제 PR 닫음"
     [[ "$state" == MERGED ]] && echo "출제 PR 은 merge 돼 있다. 되돌리기는 미션의 revert PR 로 했는지 확인한다."
-    mv "$ANS" "$ANS.$(date +%Y%m%d-%H%M%S).done"
+    [[ $done_ok == 1 ]] && mv "$ANS" "$ANS.$(date +%Y%m%d-%H%M%S).done"
     ;;
   *) echo "사용법: $0 [--drift | --reveal | --off]" >&2; exit 2 ;;
 esac

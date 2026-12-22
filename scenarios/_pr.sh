@@ -12,6 +12,12 @@ need git; need gh; need yq
 BASE="${BASE:-$(yq '.spec.sources[] | select(.ref == "values") | .targetRevision' "$ROOT/gitops/apps/otel-demo-dev.yaml")}"
 [[ -n "$BASE" && "$BASE" != null ]] || { echo "BASE 브랜치를 찾지 못했습니다. BASE=part3 처럼 지정하세요" >&2; exit 1; }
 
+# 셸에 다른 계정의 GITHUB_TOKEN 이 export 돼 있으면 gh 가 그 토큰을 쓴다(collaborator 아님 오류).
+# gh 로그인이 따로 돼 있으면 토큰 변수를 빼고, 아니면 그대로 쓴다.
+gh_() {
+  if env -u GITHUB_TOKEN -u GH_TOKEN gh auth status >/dev/null 2>&1; then env -u GITHUB_TOKEN -u GH_TOKEN gh "$@"; else gh "$@"; fi
+}
+
 open_pr() { # branch
   local branch=$1
   git -C "$ROOT" checkout -q "$BASE" && git -C "$ROOT" pull -q --ff-only origin "$BASE"
@@ -24,7 +30,7 @@ push_pr() { # branch title body
   git -C "$ROOT" diff --cached --quiet && { echo "바뀐 내용이 없습니다. 이미 장애가 들어간 상태인지 확인하세요" >&2; git -C "$ROOT" checkout -q "$BASE"; exit 1; }
   git -C "$ROOT" commit -q -m "$title"
   git -C "$ROOT" push -q -u origin "$branch" --force-with-lease
-  gh pr create --base "$BASE" --head "$branch" --title "$title" --body "$body" \
+  gh_ pr create --base "$BASE" --head "$branch" --title "$title" --body "$body" \
     || { echo "PR 생성 실패: gh auth status 로 계정을 확인하세요" >&2; git -C "$ROOT" checkout -q "$BASE"; exit 1; }
   git -C "$ROOT" checkout -q "$BASE"
 }

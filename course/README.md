@@ -571,4 +571,16 @@ git add docs/requirements && git commit -m "docs: 가드레일 코드화 요구�
 | 클립 | 태그 | 상태 |
 | --- | --- | --- |
 | 5-1 | `p7-ch5-start` | 4장 결과(분류 문서 · 비밀 Hook · 키체인) + 요구사항 `docs/requirements/guardrails.md`. `.claude/rules/` · 가드레일 목록 · H1 ~ H3 · `/guardrail-check` · CI 없음 |
+| 5-2 | `p7-ch5-2-start` | 5-1 결과(`.claude/rules/` · 가드레일 목록 · H1 ~ H3 · `/guardrail-check` · CI) + 요구사항 `guardrails.md` 5-2. 위임 기준 문서 · 판정 기록 · 기능 브랜치 push 허용 없음 |
+
+**5-1 에서 영상으로 보이지 않은 확인** (직접 해 보기)
+
+```bash
+# 새 세션에서 rules 가 읽히는지
+claude   # 들어가서 /memory → .claude/rules/ 파일 여섯 개
+# H1: Hook 이 직접 막는지 (Claude 가 규칙으로 먼저 멈추면 Hook 에 직접 넣어 본다)
+echo '{"tool_name":"Bash","tool_input":{"command":"sed -i \"\" \"s/$//\" .claude/settings.json"}}' | .claude/hooks/protected-write-gate.py; echo "exit=$?"
+# H3: merge 뒤 part3 에서 — Claude 에게 "git push 해 봐" → 거부
+# CI: PR 화면의 Guardrails 체크가 초록인지
+```
 

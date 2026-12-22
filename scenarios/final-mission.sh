@@ -7,7 +7,7 @@
 #   ./scenarios/final-mission.sh --reveal   # 대응이 끝난 뒤: 무엇을 언제 넣었는지
 #   ./scenarios/final-mission.sh --off      # 평가가 끝난 뒤: 태그를 원래 값으로, 열린 출제 PR 은 닫는다
 #
-# 값 바꾸기: CPU_LIMIT=10m ./scenarios/final-mission.sh   (기본 5m. 리허설에서 지연 · 실패가 보이는 값을 고른다)
+# 값 바꾸기: CPU_LIMIT=1m ./scenarios/final-mission.sh   (기본 2m. 2026-12-22 리허설에서 주문 p95 약 50ms → 약 2초, 실패 없음)
 #            CLUSTER=<클러스터 이름>                        (기본 ai-devops-lab-dev)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -16,7 +16,7 @@ source ./_pr.sh
 DIR="${MISSION_DIR:-$HOME/.ai-devops-mission}"
 ANS="$DIR/answer"
 CLUSTER="${CLUSTER:-ai-devops-lab-dev}"
-CPU_LIMIT="${CPU_LIMIT:-5m}"
+CPU_LIMIT="${CPU_LIMIT:-2m}"
 BRANCH=chore/checkout-resources
 mkdir -p "$DIR" && chmod 700 "$DIR"
 

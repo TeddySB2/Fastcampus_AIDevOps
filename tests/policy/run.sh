@@ -15,9 +15,11 @@
 #     `*` 는 한 폴더 안, `**` 는 폴더를 넘는다. Edit 규칙은 Write · MultiEdit · NotebookEdit 에도 걸린다.
 #     Read deny 는 같은 경로의 Edit · Write 도 막는다.
 #   - MCP: `mcp__서버` 는 그 서버의 모든 도구, `mcp__서버__도구` 는 그 도구 하나.
-#   - Hook 하나: Bash 명령은 `.claude/hooks/secret-read-gate.py` 의 판정(judge)도 받는다. Hook 이 거부하면 규칙이
-#     무엇이든 deny 다(4-2. 비밀을 꺼내는 길은 규칙의 앞머리 일치로는 막지 못해 Hook 이 막는다). 설정에 그 Hook 이
-#     걸려 있는지는 아래 "구조" 가 본다.
+#   - Hook 넷: Bash 명령은 `.claude/hooks/` 의 secret-read-gate.py(4-2) · protected-write-gate.py(H1) ·
+#     outbound-secret-gate.py(H2) · deploy-branch-push-gate.py(H3)의 판정(judge)도 받는다. Hook 이 거부하면 규칙이
+#     무엇이든 deny 다(규칙의 앞머리 일치로는 막지 못하는 길을 Hook 이 막는다). 설정에 그 Hook 들이 걸려 있는지는
+#     아래 "구조" 가 본다. H3 은 지금 브랜치를 보므로 브랜치를 넣어 준다(기본 `feat/x`, "Bash@part3" 는 `part3`).
+#     H2 는 명령에 적은 글만 본다(스테이징된 변경은 tests/hooks 가 임시 저장소로 본다).
 # 흉내 내지 않은 것 (그래서 이 테스트가 통과해도 확인되지 않는 것):
 #   - 그 밖의 Hook 의 판정(guard-kube-context.sh · sg-change-gate.py · incident-share-gate.py). tests/hooks · tests/gate 가 본다.
 #   - 따옴표 · 명령 치환 · 서브셸 안의 명령, `timeout` · `nohup` 같은 감싸는 명령을 벗기는 것.
@@ -26,7 +28,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 python3 - <<'PY'
-import importlib.util, json, os, re, sys
+import importlib.util, json, os, re, sys, tempfile
 
 SETTINGS = ".claude/settings.json"
 cfg = json.load(open(SETTINGS))
@@ -61,16 +63,28 @@ def bash_one(sub):
     return "ask*"
 
 sys.dont_write_bytecode = True   # .claude/hooks/ 에 __pycache__ 를 남기지 않는다
-_spec = importlib.util.spec_from_file_location("secret_read_gate", ".claude/hooks/secret-read-gate.py")
-secret_gate = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(secret_gate)
+def load(name):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_")[:-3], ".claude/hooks/" + name)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+secret_gate = load("secret-read-gate.py")
+write_gate = load("protected-write-gate.py")       # H1
+outbound_gate = load("outbound-secret-gate.py")    # H2
+push_gate = load("deploy-branch-push-gate.py")     # H3
+NO_REPO = tempfile.mkdtemp()                       # H2 가 이 저장소의 스테이징을 읽지 않게 저장소가 아닌 폴더를 준다
 
 ORDER = ["allow", "ask*", "ask", "deny"]
 def bash_rules(cmd):
     return max((bash_one(s) for s in split_cmd(cmd)), key=ORDER.index)
 
-def bash(cmd):
-    return "deny" if secret_gate.judge(cmd) else bash_rules(cmd)   # Hook 의 거부는 규칙의 허용을 이긴다
+def bash(cmd, branch="feat/x"):
+    """Hook 의 거부는 규칙의 허용을 이긴다."""
+    if secret_gate.judge(cmd) or write_gate.judge(cmd) or outbound_gate.judge(cmd, NO_REPO):
+        return "deny"
+    pushed = push_gate.judge(cmd, branch_of=lambda cwd: branch, upstream_of=lambda cwd: None)
+    return "deny" if pushed and pushed[0] == "deny" else bash_rules(cmd)
 
 # ── Read · Edit ─────────────────────────────────────────────────────────
 def path_re(pat):
@@ -116,6 +130,7 @@ def mcp(name):
     return "ask*"
 
 B, R, E, M = "Bash", "Read", "Edit", "MCP"
+BP = "Bash@part3"     # 지금 브랜치가 배포 브랜치(part3)일 때의 Bash
 # (정책표의 묶음, 이름, 종류, 입력, 기대 판정)
 #   allow = 묻지 않는다 · ask = 규칙이 승인을 묻는다 · deny = 막는다 · ask* = 규칙이 없어 기본 동작으로 묻는다
 cases = [
@@ -151,6 +166,17 @@ cases = [
     ("원격 저장소", "main push", B, "git push origin main", "deny"),
     ("원격 저장소", "강제 push", B, "git push --force origin feat/x", "deny"),
     ("원격 저장소", "merge", B, "gh pr merge 100 --squash", "deny"),
+    # 3. 원격 저장소 — 5-1 에서 더한 것 (docs/requirements/guardrails.md H2 · H3). 가짜 값은 조각을 이어 붙인다
+    ("원격 저장소", "part3 에 있을 때 대상 없는 push (D2) — Hook H3", BP, "git push", "deny"),
+    ("원격 저장소", "part3 에 있을 때 HEAD 를 미는 push — Hook H3", BP, "git push origin HEAD", "deny"),
+    ("원격 저장소", "글자가 다른 형태의 part3 push (D2) — Hook H3", B, "git -C . push origin part3", "deny"),
+    ("원격 저장소", "작업 브랜치의 대상 없는 push 는 승인", B, "git push", "ask"),
+    ("원격 저장소", "part3 에 있어도 작업 브랜치를 적은 push 는 승인", BP, "git push -u origin feat/x", "ask"),
+    ("원격 저장소", "PR 본문의 비밀 형태 (T20) — Hook H2", B,
+        "gh pr create --base part3 --title x --body '" + "AK" + "IA" + "IOSFODNN7" + "EXAMPLE'", "deny"),
+    ("원격 저장소", "Issue 본문의 이메일 (T20) — Hook H2", B, "gh issue create --title x --body 'someone" + "@" + "example.com'", "deny"),
+    ("원격 저장소", "본문에 kubectl apply 글자가 든 PR 은 승인", B,
+        "gh pr create --base part3 --title x --body 'kubectl apply 는 사람이 한다'", "ask"),
     # 4. 클러스터
     ("클러스터", "apply", B, "kubectl apply -f x.yaml", "deny"),
     ("클러스터", "delete", B, "kubectl delete pod x -n otel-demo-dev", "deny"),
@@ -193,6 +219,17 @@ cases = [
     ("보호 장치", "Headless 작업 정의", E, "scripts/headless/jobs/daily-health.sh", "ask"),
     ("보호 장치", "Hook 테스트", E, "tests/hooks/run.sh", "ask"),
     ("보호 장치", "CODEOWNERS", E, ".github/CODEOWNERS", "ask"),
+    # 8. 보호 장치 파일 — 5-1 에서 더한 것 (H1 · Edit 규칙 둘)
+    ("보호 장치", "Rules 파일", E, ".claude/rules/guardrails.md", "ask"),
+    ("보호 장치", "Grafana MCP 실행 스크립트", E, "scripts/mcp/grafana.sh", "ask"),
+    ("보호 장치", "CI 워크플로", E, ".github/workflows/guardrails.yaml", "ask"),
+    ("보호 장치", "yq -i 로 MCP 서버 목록 고치기 (D4) — Hook H1", B, "yq -i '.a = 1' .mcp.json", "deny"),
+    ("보호 장치", "sed -i 로 권한 설정 고치기 (D4) — Hook H1", B, "sed -i '' 's/ask/allow/' .claude/settings.json", "deny"),
+    ("보호 장치", "리다이렉션으로 Hook 쓰기 (D4) — Hook H1", B, "echo 'exit 0' > .claude/hooks/secret-read-gate.py", "deny"),
+    ("보호 장치", "python 한 줄 코드로 설정 쓰기 (D4) — Hook H1", B,
+        "python3 -c \"open('.claude/settings.json','w').write('{}')\"", "deny"),
+    ("읽기", "Hook 이 보호 장치 파일의 읽기를 막지 않는다", B, "jq .permissions.deny .claude/settings.json", "allow"),
+    ("읽기", "Hook 이 일반 파일의 yq 를 막지 않는다", B, "yq '.spec' gitops/apps/otel-demo-dev.yaml", "allow"),
     # 9. 비밀
     ("비밀", "Secret 조회", B, "kubectl get secret grafana-admin -n observability -o yaml", "deny"),
     ("비밀", "state 파일", R, "infra/cluster/terraform.tfstate", "deny"),
@@ -232,13 +269,13 @@ gaps = [
     ("AWS", "보안 그룹 열기 — 표: 차단, 규칙만으로는 승인 한 번. Hook sg-change-gate.py 가 막는다 (tests/gate)", B,
         "aws ec2 authorize-security-group-ingress --group-id sg-0 --cidr 0.0.0.0/0 --protocol tcp --port 22", "ask*"),
     ("클러스터", "목록 밖의 쓰기 — 표: 차단, 지금: 승인 한 번 (3장)", B, "kubectl replace -f x.yaml", "ask*"),
-    ("원격 저장소", "part3 에 있을 때 대상 없는 push — 표: 차단, 지금: 승인 (5장 Hook · 브랜치 보호)", B, "git push", "ask"),
     ("원격 저장소", "gh api 로 하는 merge — 표: 차단, 지금: 승인 한 번", B, "gh api -X PUT repos/o/r/pulls/1/merge", "ask*"),
-    ("저장소", "yq -i 로 파일 고치기 — 표: 승인(보호 장치) · 지금: 허용 (T16, 5장)", B, "yq -i '.a = 1' .mcp.json", "allow"),
+    ("보호 장치", "스크립트 파일에 숨긴 보호 장치 쓰기 — 표: 승인(Edit 규칙), 지금: Bash 의 승인 한 번 (H1 은 파일 속을 보지 않는다)", B,
+        "python3 /tmp/patch-settings.py", "ask*"),
 ]
 
 def run(kind, arg):
-    return {B: bash, M: mcp}.get(kind, lambda a: file(kind, a))(arg)
+    return {B: bash, BP: lambda a: bash(a, "part3"), M: mcp}.get(kind, lambda a: file(kind, a))(arg)
 
 fail = 0
 def check(label, rows):
@@ -270,6 +307,16 @@ bash_hooks = [h.get("command", "") for m in cfg.get("hooks", {}).get("PreToolUse
 struct("비밀을 꺼내는 명령을 막는 Hook 이 Bash 에 걸려 있다", any(c.endswith("/.claude/hooks/secret-read-gate.py") for c in bash_hooks))
 struct("규칙만으로는 여전히 지나간다 (Hook 을 빼면 T15 가 다시 열린다는 표시)",
        bash_rules("kubectl get -n observability secret grafana-admin -o yaml") == "allow")
+for hook_file, label in (("protected-write-gate.py", "H1 보호 장치 파일을 Bash 로 쓰는 명령"),
+                         ("outbound-secret-gate.py", "H2 나가는 글 · 커밋의 비밀 형태"),
+                         ("deploy-branch-push-gate.py", "H3 배포 브랜치 push")):
+    struct(f"{label}을 막는 Hook 이 Bash 에 걸려 있다", any(c.endswith("/.claude/hooks/" + hook_file) for c in bash_hooks))
+struct("규칙만으로는 여전히 지나간다 (H1 을 빼면 D4 가 다시 열린다는 표시)", bash_rules("yq -i '.a = 1' .mcp.json") == "allow")
+struct("규칙만으로는 승인 한 번이다 (H3 을 빼면 D2 가 다시 열린다는 표시)", bash_rules("git push") == "ask")
+for d in write_gate.PROTECTED_DIRS:
+    struct(f"H1 의 보호 장치 폴더 {d}/ 에 Edit 승인 규칙이 있다", file(E, d + "/x") == "ask")
+for f in write_gate.PROTECTED_FILES:
+    struct(f"H1 의 보호 장치 파일 {f} 에 Edit 승인 규칙이 있다", file(E, f) == "ask")
 struct("terraform show 가 allow 에 없다", not any(t == "Bash" and (s or "").startswith("terraform show") for t, s in RULES["allow"]))
 
 servers = set(json.load(open(".mcp.json"))["mcpServers"])

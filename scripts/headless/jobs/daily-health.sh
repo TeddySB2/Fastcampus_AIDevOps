@@ -9,6 +9,11 @@ JOB_DESC="아침 점검 (/daily-health 0 ~ 9 · 11 단계, 에스컬레이션은
 JOB_PROMPT_FILES=(
   "scripts/headless/prompts/daily-health.md"
   "CLAUDE.md"
+  # CLAUDE.md 의 주제별 절은 .claude/rules/ 로 옮겼다(Part 7 5-1). 프롬프트의 내용이 전과 같도록 그 네 파일을 붙인다.
+  ".claude/rules/observability.md"
+  ".claude/rules/incident-response.md"
+  ".claude/rules/slack.md"
+  ".claude/rules/jira.md"
   ".claude/skills/daily-health/SKILL.md"
   "specs/observability.md"
 )

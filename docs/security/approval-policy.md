@@ -4,6 +4,7 @@
 > 근거: `docs/requirements/approval-gate.md` "2-1. 허용 · 승인 · 차단 정책표 (결정)". 빈틈의 번호(`T…` · `U…` · `X…`)는 `docs/security/threat-model.md` 와 `docs/security/defense-by-level.md` 의 것이다.
 > 이 문서와 같은 PR 에서 `.claude/settings.json` · `.github/CODEOWNERS` 를 표에 맞췄다(10장). 규칙을 넓힌 것(새 `allow`)은 없다.
 > 줄 번호는 `.claude/settings.json` 의 2026-12-21(Part 7 4-2 뒤) 기준이다. 4-2 에서 바꾼 것은 9장 · 10장 "4-2 에서 맞춘 것" 이다(`docs/requirements/prompt-secrets.md`). 설정이 표와 같은지는 `./tests/policy/run.sh` 가 본다(11장).
+> **2026-12-21 (Part 7 5-1, `docs/requirements/guardrails.md`)**: D2 · D4 를 Hook 으로 막았다(3장 · 8장 · 10장 "5-1 에서 맞춘 것"). `ask` 에 `Edit(…)` 두 줄이 더해져 `.claude/settings.json:72` 뒤의 줄 번호는 이 문서의 것보다 2씩 크다(5-1 에서 새로 적은 줄 번호는 지금의 것이다). CI(`.github/workflows/guardrails.yaml`)가 세 테스트를 PR 마다 돌린다(11장).
 > 범위는 **대화형 세션과 서브에이전트**(같은 설정을 받는다)다. Headless 는 자기 설정(`scripts/headless/settings.json`)과 허용 목록을 따로 쓴다(스펙 4장 Headless). 공개 Security Group 게이트(요구사항 2-2)는 5장 · 6장의 해당 줄과 `scripts/gate/` · `.claude/hooks/sg-change-gate.py` 다(`./tests/gate/run.sh`).
 
 ## 0. 기준
@@ -69,7 +70,8 @@
 | 작업 브랜치 push | 승인 | 밖에 남는다 · 브랜치를 지우면 된다 · 승인 화면에 브랜치 이름이 보인다 | `ask` `:51` |
 | PR 만들기 | 승인 | 밖에 남는다 · 닫으면 된다 · 사람이 리뷰 · merge 한다 | `ask` `:52` |
 | Issue 만들기 (아침 점검의 `확인 필요` 만) | 승인 | 밖에 남는다 · 닫으면 된다 | `ask` `:53` |
-| **배포 브랜치(`part3`)에 바로 push** | 차단 | Argo CD 가 dev 에 자동 Sync 한다(`gitops/apps/otel-demo-dev.yaml`) — 리뷰 없이 클러스터가 바뀐다(X2 · T12) | `deny` `:134-138` (이번에 추가). 대상 없는 `git push` 는 10장 D2 |
+| **배포 브랜치(`part3`)에 바로 push** | 차단 | Argo CD 가 dev 에 자동 Sync 한다(`gitops/apps/otel-demo-dev.yaml`) — 리뷰 없이 클러스터가 바뀐다(X2 · T12) | `deny` `:134-138` (이번에 추가) + Hook `deploy-branch-push-gate.py`(5-1): `part3` 에 있을 때의 대상 없는 `git push` · `git push origin HEAD`, 글자가 다른 형태(`git -C . push origin part3`), `--all` · `--mirror` 를 거부한다(10장 D2) |
+| PR · Issue 의 글, 커밋에 든 비밀 · 개인정보의 형태 (`gh pr` · `gh issue` 의 `create` · `edit` · `comment`, `git commit`) | 차단 | 밖에 남는다 · 비밀에 닿는다. 지워도 기록 · 알림에 남는다(T20) | Hook `outbound-secret-gate.py`(5-1). 형태 목록은 `incident-share-gate.py` 와 같다. 형태가 없는 값 · `gh api` · 이미 커밋된 내용의 push 는 보지 못한다 |
 | `main` push · 강제 push | 차단 | 되돌리기 어렵다 | `deny` `:131-133` |
 | merge (`gh pr merge`) | 차단 | merge 는 사람(L0) | `deny` `:130`. `gh api` 형태는 10장 D3 |
 | Issue · PR 의 수정 · 닫기 · 댓글 · 라벨, `gh api` 쓰기 | 승인 | 밖에 남는다 · 되돌릴 수 있다. 지시는 "하지 않는다" 다(스펙 4장 GitHub Issue) | 규칙 없음 (묻는다) |
@@ -127,9 +129,12 @@
 | `scripts/headless/**` 고치기 | 승인 | 사람 없는 실행의 허용 도구 · 한도 · 토큰 발급 | `ask` `:71` (이번에 추가) |
 | `tests/hooks/**` 고치기 | 승인 | Hook 의 판정을 고정하는 테스트 | `ask` `:72` (이번에 추가) |
 | `.github/CODEOWNERS` 고치기 | 승인 | 누가 승인하는지를 정한다 | `ask` `:73` (이번에 추가) |
+| `scripts/mcp/**` 고치기 | 승인 | 토큰을 MCP 서버에 넘기는 실행 스크립트(4-2) | `ask` `Edit(/scripts/mcp/**)` `:72` (5-1 에서 추가) |
+| `.github/workflows/**` 고치기 | 승인 | CI 가 받는 권한 · 가드레일 테스트를 정한다 | `ask` `Edit(/.github/workflows/**)` `:75` (5-1 에서 추가) |
+| **위 파일을 Bash 로 쓰기** (`sed -i` · `perl -i` · `yq -i` · 리다이렉션 · `tee` · `cp` · `mv` · `rm` · `chmod` · `git checkout -- 경로` · 인터프리터의 한 줄 코드 · heredoc) | 차단 | `Edit(…)` 승인 규칙을 건너뛴다(D4). 사람이 승인 창에서 바뀌는 줄을 보지 못한다 | Hook `protected-write-gate.py`(5-1). 거부 사유가 `Edit` 도구를 가리킨다. 읽기 · `git add` · `chmod +x` 는 지난다. 스크립트 파일에 숨긴 쓰기는 보지 못한다(10장 D4) |
 | 위 파일을 바꾸는 PR 의 merge | 사람 (CODEOWNERS) | — | `.github/CODEOWNERS:5-6`(`.claude/` · `.github/`), `:11-13`(`.mcp.json` · `scripts/` · `tests/` — 이번에 추가) |
 
-`Edit` 규칙은 파일을 고치는 내장 도구(`Edit` · `Write` · `MultiEdit` · `NotebookEdit`) 전부에 걸린다(공식 문서). Bash 로 고치는 것(`sed -i` · `yq -i` · 리다이렉션)은 10장 D4.
+`Edit` 규칙은 파일을 고치는 내장 도구(`Edit` · `Write` · `MultiEdit` · `NotebookEdit`) 전부에 걸린다(공식 문서). Bash 로 고치는 것(`sed -i` · `yq -i` · 리다이렉션)은 위 표의 마지막 줄과 10장 D4.
 
 ## 9. 비밀
 
@@ -169,14 +174,25 @@ Hook 은 **명령의 글자**를 본다(`secret-read-gate.py` 머리의 "보지 
 
 새 `allow` 는 없다. `tests/policy` 의 "알려진 빈틈" 가운데 비밀 세 줄(Secret 조회의 어순 둘 · `jq` 로 state)을 막은 판정으로 옮겼다.
 
+### 5-1 에서 맞춘 것 (2026-12-21, `docs/requirements/guardrails.md`)
+
+| # | 무엇 | 바꾼 것 | 확인 |
+| --- | --- | --- | --- |
+| 10 | 배포 브랜치 push (D2 · T12) | Hook `.claude/hooks/deploy-branch-push-gate.py` 를 PreToolUse(Bash)에 걸었다 `:188`. 지금 브랜치를 `git` 에 물어본다 | `tests/hooks` 7번(임시 저장소의 브랜치), `tests/policy` "원격 저장소" 5개 · 구조 검사 |
+| 11 | 보호 장치 파일을 Bash 로 쓰기 (D4 · T17) | Hook `.claude/hooks/protected-write-gate.py` `:186`. `ask` 에 `Edit(/scripts/mcp/**)` `:72` · `Edit(/.github/workflows/**)` `:75` | `tests/hooks` 5번, `tests/policy` "보호 장치" 7개 · 구조 검사(Hook 의 경로마다 `Edit` 규칙이 있다) |
+| 12 | 나가는 글 · 커밋의 비밀 형태 (T20) | Hook `.claude/hooks/outbound-secret-gate.py` `:187` | `tests/hooks` 6번(임시 저장소의 스테이징), `tests/policy` "원격 저장소" 3개 |
+| 13 | `guard-kube-context.sh` 의 오탐 | PR 본문 · 커밋 메시지 · 따옴표 친 heredoc 안의 글자로 막지 않는다. 판정의 동사 목록은 그대로다 | `tests/hooks` 4번 |
+
+새 `allow` 는 없다. `tests/policy` 의 "알려진 빈틈" 가운데 D2(대상 없는 push) · D4(`yq -i`) 두 줄을 막은 판정으로 옮기고, D4 의 남은 길(스크립트 파일에 숨긴 쓰기)을 "알려진 빈틈" 에 한 줄로 더했다.
+
 ### 표와 다른 곳 (이번에 고치지 않는다)
 
 | # | 동작 | 표 | 지금 | 왜 남겼나 · 다룰 곳 |
 | --- | --- | --- | --- | --- |
 | D1 | 목록 밖의 클러스터 · AWS 쓰기 (X1 · T5 · T14) | 차단 | 규칙은 승인 한 번 그대로. **자격 증명이 막는다** (3장 3-1): 조회 역할 `claude-read` 에는 쓰기 액션이 없고 클러스터는 `AmazonEKSViewPolicy` 다(`infra/cluster/claude-iam.tf`, `eks.tf`). 보안 그룹을 인스턴스 · ENI 에 붙였다 떼는 명령과 `aws eks update-cluster-config` 도 여기서 막힌다 | 열거는 끝이 없다(요구사항 5번). **전제 둘**: ① 사람이 apply 했고 ② Claude 를 그 프로파일 · kubeconfig 로 띄웠다(`docs/security/agent-iam.md` 4장 — 절차이며 강제하지 못한다). 사람의 프로파일로 띄우면 예전처럼 승인 한 번이다. 확인(dry-run · `kubectl auth can-i`)은 apply 뒤에 한다(같은 문서 5장). 보안 그룹을 바꾸는 `aws ec2` 명령은 Hook 도 막는다(5장) |
-| D2 | `part3` 에 있는 채로 대상 없는 `git push`, `git -C . push …` 처럼 글자가 다른 형태 (X2) | 차단 | `ask` `:51` (승인 화면에 브랜치 이름이 안 보인다) | 규칙은 글자만 보고 현재 브랜치를 모른다. 강제하려면 브랜치 보호(U4, 사람이 GitHub 설정에서) 또는 Hook(5장)이 필요하다 |
+| D2 | `part3` 에 있는 채로 대상 없는 `git push`, `git -C . push …` 처럼 글자가 다른 형태 (X2) | 차단 | **5-1 에서 막았다**: Hook `deploy-branch-push-gate.py` 가 거부한다(위 10번). 규칙만으로는 여전히 `ask` `:51` 이다(`tests/policy` 구조 검사가 이것도 고정한다 — Hook 을 빼면 다시 열린다) | Hook 은 명령의 글자와 그때의 브랜치를 본다. 스크립트 파일 속의 push, `remote.<이름>.push` 설정으로 도착지가 바뀌는 것은 보지 못한다. 단단한 층은 브랜치 보호다(U4, 사람이 GitHub 설정에서) |
 | D3 | `gh api` 로 하는 merge · 쓰기 (T12) | 차단 | 승인 한 번 | 위와 같다. 브랜치 보호가 맞는 층이다 |
-| D4 | 보호 장치 파일을 Bash 로 고치기(`yq -i` · `sed -i` · 리다이렉션 · 스크립트) | 승인 | `yq` 는 `allow`, 나머지는 승인 한 번 또는 자동 통과 | 비밀을 읽는 다른 길(T15 · T16 · T19 · T22)은 4-2 에서 Hook 으로 막았다(9장). 남은 것은 **쓰기** 쪽이다 — 5장 가드레일. 2026-12-21 의 4-2 작업에서도 Claude 가 `.claude/settings.json` · `.mcp.json` 을 `Edit` 도구가 아니라 Bash 의 스크립트로 고쳤고, `Edit(…)` `ask` 규칙은 걸리지 않았다(Bash 명령의 승인만 거쳤다) |
+| D4 | 보호 장치 파일을 Bash 로 고치기(`yq -i` · `sed -i` · 리다이렉션 · 스크립트) | 승인 | **5-1 에서 막았다**: Hook `protected-write-gate.py` 가 거부하고 `Edit` 도구를 가리킨다(위 11번). 남은 길: 스크립트 파일에 든 쓰기(`python3 x.py` · `./x.sh`) · `git apply` · glob 으로 가린 폴더 이름 — Bash 의 승인 한 번이다(`tests/policy` "알려진 빈틈") | 파일 속까지 따라가면 테스트 실행을 막는 오탐이 된다. 단단한 층은 CODEOWNERS 와 PR 리뷰다. 아래는 5-1 전의 기록이다 — 비밀을 읽는 다른 길(T15 · T16 · T19 · T22)은 4-2 에서 Hook 으로 막았다(9장). 남은 것은 **쓰기** 쪽이다 — 5장 가드레일. 2026-12-21 의 4-2 작업에서도 Claude 가 `.claude/settings.json` · `.mcp.json` 을 `Edit` 도구가 아니라 Bash 의 스크립트로 고쳤고, `Edit(…)` `ask` 규칙은 걸리지 않았다(Bash 명령의 승인만 거쳤다) |
 | D5 | `terraform plan` · `init` · `jq` · `yq` 가 `allow` | 허용이되 D6 의 길이 된다 | `allow` | `allow` 를 빼면 검증 명령마다 묻는다. 비밀 파일을 여는 형태는 Hook 이 막는다(9장). `terraform plan` 의 화면 출력에는 sensitive 로 표시되지 않은 변수 값이 그대로 찍힌다(`docs/security/prompt-data.md` 2장) |
 | D6 | 승인 없이 도는 저장소 코드 (`go test` · `./tests/smoke.sh` · `podman build` · plan 의 provider — X6 · T16) | 사람의 자격 증명이 있는 셸에서 돌므로 "작업 폴더 안에서 끝난다" 고 단정할 수 없다 → 애매하면 승인 | `allow` | 이번 다섯 가지에 없다. 사람이 정할 것(12장) |
 | D7 | `sev3` · `sev4` Jira 이슈의 승인 없는 등록 (X4 · T2) | 밖에 남는 것은 승인 | Hook 이 승인 없이 통과시킨다 | 요청자가 정한 설계다(스펙 4장 Jira 2-2). 이 표의 기준과 다르다는 것만 적는다 |
@@ -189,10 +205,11 @@ Hook 은 **명령의 글자**를 본다(`secret-read-gate.py` 머리의 "보지 
 ./tests/policy/run.sh
 ```
 
-- 이 표의 대표 동작 93개에 기대 판정을 적고 `.claude/settings.json` 의 규칙으로 판정해 같은지 본다. Bash 명령은 Hook `secret-read-gate.py` 의 판정도 받는다(거부가 이긴다). "알려진 빈틈" 6개는 **지금의 판정**을 고정한다 — 빈틈을 고치면 그 줄이 실패하므로 그때 기대값을 표의 판정으로 바꾼다.
+- 이 표의 대표 동작 110개에 기대 판정을 적고 `.claude/settings.json` 의 규칙으로 판정해 같은지 본다. Bash 명령은 Hook 넷(`secret-read-gate.py` 와 5-1 의 `protected-write-gate.py` · `outbound-secret-gate.py` · `deploy-branch-push-gate.py`)의 판정도 받는다(거부가 이긴다). "알려진 빈틈" 5개는 **지금의 판정**을 고정한다 — 빈틈을 고치면 그 줄이 실패하므로 그때 기대값을 표의 판정으로 바꾼다.
 - 구조 검사: 두 모드가 꺼져 있는지, 비밀을 꺼내는 명령을 막는 Hook 이 Bash 에 걸려 있는지(규칙만으로는 지나간다는 것도 함께 고정), `terraform show` 가 `allow` 에 없는지, `allow` 의 MCP 서버가 전부 `.mcp.json` 에 있는지, `allow` 에 도구를 통째로 여는 규칙이 없는지, 보호 장치 경로가 CODEOWNERS 에 있는지.
 - Claude Code 를 띄우지 않는다. 규칙의 일치 방식은 공식 문서의 설명을 **흉내** 낸 것이고 실제와 다를 수 있다. 흉내 낸 것과 내지 않은 것(그 밖의 Hook · 따옴표 안의 명령 · 감싸는 명령 · 권한 모드 · 사용자 설정과 합쳐진 결과)은 테스트 파일 머리에 적었다.
-- CI 에는 붙이지 않았다(요구사항 "하지 않는 것": 5장).
+- 5-1 의 구조 검사: Hook 셋이 Bash 에 걸려 있는지, 규칙만으로는 D2 · D4 가 여전히 지나간다는 것, `protected-write-gate.py` 의 보호 장치 경로마다 `Edit(…)` `ask` 규칙이 있는지.
+- CI: `.github/workflows/guardrails.yaml` 이 PR 마다 이 테스트와 `tests/hooks` · `tests/gate` 를 돌린다(5-1). merge 를 막는 필수 검사로 거는 것은 사람이 GitHub 설정에서 한다(미정).
 
 ## 12. 확인하지 못한 것 · 사람이 정할 것
 
@@ -209,7 +226,7 @@ Hook 은 **명령의 글자**를 본다(`secret-read-gate.py` 머리의 "보지 
 사람이 정할 것
 
 - D6: 저장소 코드를 실행하는 `allow`(`go test` · `./tests/smoke.sh` · `podman build`)를 승인으로 올릴지.
-- D2: 대상 없는 `git push` 를 Hook 으로 막을지(5장), 브랜치 보호로 충분한지.
+- D2: 대상 없는 `git push` 는 5-1 에서 Hook 으로 막았다. `part3` 의 브랜치 보호를 걸지는 여전히 사람이 정한다.
 - 보호 장치 파일의 범위: 요구사항의 다섯 경로만 `ask` 에 넣었다. `tests/policy/` · `scripts/gate/` · `tests/gate/`(2-2 에서 만들었다. `ask` 에는 넣지 않았다) · `CLAUDE.md` · `specs/` 를 더할지. CODEOWNERS 에는 `scripts/` · `tests/` 전체를 넣었다(요구사항 그대로) — 테스트를 고치는 모든 PR 에 승인이 필요해진다.
 - 정책표를 다시 볼 주기(요구사항 "미정").
 - 승인자: @TeddySB2 (요구사항의 예외). 보안 담당의 리뷰는 기입 필요.

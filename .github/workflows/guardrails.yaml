@@ -1,0 +1,49 @@
+# 가드레일 테스트: 권한 규칙 · Hook · 게이트의 판정이 바뀌지 않았는지 PR 마다 다시 본다.
+# 사람이 손으로 돌리던 세 테스트(tests/hooks · tests/policy · tests/gate)를 그대로 돌린다(docs/requirements/guardrails.md 5-1 ⑤, T30).
+#
+# 클라우드 자격 증명을 받지 않는다(contents: read 만). AWS · 클러스터 · Jira · Slack · Grafana 에 연결하지 않는다:
+# 세 테스트는 가짜 입력 · 가짜 명령 · 임시 git 저장소만 쓴다. 필요한 것은 bash · python3 · git 이다.
+#
+# 실패하면 PR 에 빨간 표시가 뜬다. merge 를 막는 필수 검사로 거는 것은 사람이 GitHub 설정에서 한다(미정).
+# PR 은 배포 브랜치로 열린다. branches 필터를 걸지 않는다(.github/CLAUDE.md).
+name: Guardrails
+
+on:
+  pull_request:
+    paths:
+      - .claude/**
+      - CLAUDE.md
+      - .mcp.json
+      - scripts/**
+      - tests/**
+      - .github/CODEOWNERS
+      - .github/workflows/guardrails.yaml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guardrails-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: hooks · policy · gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 하나가 실패해도 나머지를 돌린다. 어느 층이 깨졌는지 한 번에 본다.
+      - name: Hook 테스트 (tests/hooks)
+        run: ./tests/hooks/run.sh
+
+      - name: 정책 테스트 (tests/policy)
+        if: ${{ !cancelled() }}
+        run: ./tests/policy/run.sh
+
+      - name: 게이트 테스트 (tests/gate)
+        if: ${{ !cancelled() }}
+        run: ./tests/gate/run.sh

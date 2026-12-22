@@ -16,6 +16,11 @@ JOB_DONE_FILE="docs/reports/weekly/%KEY%.md"
 JOB_PROMPT_FILES=(
   "scripts/headless/prompts/weekly-report.md"
   "CLAUDE.md"
+  # CLAUDE.md 의 주제별 절은 .claude/rules/ 로 옮겼다(Part 7 5-1). 프롬프트의 내용이 전과 같도록 그 네 파일을 붙인다.
+  ".claude/rules/observability.md"
+  ".claude/rules/incident-response.md"
+  ".claude/rules/slack.md"
+  ".claude/rules/jira.md"
   ".claude/skills/weekly-report/SKILL.md"
   "docs/reports/CONTRACT.md"
   "specs/observability.md"

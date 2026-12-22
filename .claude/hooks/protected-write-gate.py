@@ -26,6 +26,12 @@
 #     `xargs` 로 넘긴 경로, 폴더를 통째로 덮는 복사(`cp -r x/ .`), 브랜치를 바꿔 파일이 바뀌는 것(`git switch`).
 #   단단한 층은 PR 리뷰와 CODEOWNERS 다. 이 Hook 은 "실수로 승인 창을 건너뛰는 것" 을 막는다.
 # 읽지 못한 명령(따옴표가 안 맞는 등)은 승인을 묻는다. Hook 이 죽어도 승인을 묻는다(허용으로 떨어지지 않는다).
+#
+# 한 줄 코드의 판정은 어림이다: 코드에 보호 장치 경로와 쓰기 낱말이 같이 있으면 막는다. python · node 는 한 걸음 더 본다
+#   (5-2 ③ 오탐 수정): 쓰는 곳이 **전부 글자로 적힌 경로**이고(`open('/tmp/x','w')` · `writeFileSync('/tmp/x', …)`) 그 가운데
+#   보호 장치가 없으면 지나간다 — 보호 장치 파일을 읽어 임시 폴더에 쓰는 코드다. 쓰는 곳을 글자로 알 수 없으면(변수에 담은
+#   경로 · 모드, 셸 호출, `shutil`, `chdir`, 다른 이름을 붙인 `open`) 예전의 어림대로 막는다. ruby · perl · awk 는 어림 그대로다.
+# 거부는 한 줄씩 남긴다(declog.py → .claude/logs/guardrail-decisions.jsonl). 기록이 실패해도 판정은 그대로다.
 import json
 import os
 import re
@@ -34,6 +40,11 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cmdparse  # noqa: E402
+
+try:
+    import declog  # noqa: E402
+except Exception:      # 기록을 못 해도 판정은 한다
+    declog = None
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PROTECTED_DIRS = (".claude", "scripts/headless", "scripts/mcp", "tests/hooks", ".github/workflows")
@@ -46,6 +57,107 @@ CODE_WRITE = re.compile(
 INPLACE = re.compile(r"-(?!-)[A-Za-z]*[iI]|--in-place|--inplace")
 FIND_WRITERS = {"rm", "mv", "sed", "perl", "chmod", "chown", "tee", "cp", "truncate", "yq", "unlink", "shred"}
 CHMOD_ADD = re.compile(r"[ugoa]*\+[rxX]+|0?755|0?750|0?700")
+
+# ── python · node 한 줄 코드가 쓰는 곳 (5-2 ③) ──────────────────────────────────────────────────────
+CODE_LITERAL = re.compile(r"python[\d.]*|node|deno|bun")            # 쓰는 곳을 글자로 읽어 보는 인터프리터
+LIT = r"""[rRbBuU]?(?:'([^'\\]*)'|"([^"\\]*)")"""                    # 따옴표 친 글자 하나(f-string · 백틱 · 이어 붙인 것은 아니다)
+PATH_CALL = re.compile(r"\bPath\(\s*%s\s*\)\s*\.\s*(?:write_text|write_bytes|unlink|touch|rmdir)\(" % LIT)
+PATH_OPEN = re.compile(r"\bPath\(\s*%s\s*\)\s*\.\s*open\(\s*(?:mode\s*=\s*)?['\"]([^'\"]*)['\"]" % LIT)
+ONE_PATH = re.compile(r"(?:\bos\.remove|\bos\.unlink|writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream"
+                      r"|unlinkSync|rmSync)\(\s*%s\s*[,)]" % LIT)
+OPEN_CALL = re.compile(r"(?<![\w])open(?:Sync)?\s*\(")
+WRITE_MODE = re.compile(r"[wax+]")
+# 어디에 쓰는지 글자로 알 수 없는 것. 하나라도 있으면 예전의 어림으로 돌아간다(막는 쪽).
+CODE_OPAQUE = re.compile(
+    r"\bsystem\(|subprocess|child_process|popen|\bexec|spawn|\beval\(|shutil\.|rmtree|chdir|os\.open|fdopen|FileIO"
+    r"|O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|O_APPEND|inplace|rename|os\.replace|copyFile|cpSync|chmod|chown|truncate|symlink|os\.link"
+    r"|write_text|write_bytes|unlink|\.touch\(|\.rmdir\(|os\.remove|writeFile|appendFile|createWriteStream|rmSync|rmdirSync")
+FILE_OBJECT_WRITE = re.compile(r"\.write|\bdump\(")                  # 열어 둔 파일에 쓰는 것. 쓰려고 연 파일이 있어야 설명된다
+
+
+def _blank(text, m):
+    return text[:m.start()] + " " * (m.end() - m.start()) + text[m.end():]
+
+
+def _args(text, start):
+    """text[start] == '(' 인 호출의 인자들(맨 위 쉼표로 나눈 것). 괄호가 안 맞으면 ValueError."""
+    end = cmdparse._match_paren(text, start)
+    out, cur, depth, quote, i = [], [], 0, None, start + 1
+    while i < end:
+        c = text[i]
+        if quote:
+            if c == "\\":
+                cur.append(text[i:i + 2])
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+        elif c in "'\"":
+            quote = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "," and depth == 0:
+            out.append("".join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(c)
+        i += 1
+    out.append("".join(cur).strip())
+    return [a for a in out if a]
+
+
+def _literal(arg):
+    m = re.fullmatch(LIT, arg)
+    return None if m is None else (m.group(1) if m.group(1) is not None else m.group(2))
+
+
+def code_writes(text):
+    """python · node 코드가 쓰는 곳: (글자로 적힌 경로들, 글자로 알 수 없는 쓰기가 있나)."""
+    targets, unknown, opened = [], False, 0
+    for pattern in (PATH_CALL, ONE_PATH):
+        m = pattern.search(text)
+        while m:
+            targets.append(m.group(1) if m.group(1) is not None else m.group(2))
+            text = _blank(text, m)
+            m = pattern.search(text)
+    m = PATH_OPEN.search(text)
+    while m:
+        if WRITE_MODE.search(m.group(3)):
+            targets.append(m.group(1) if m.group(1) is not None else m.group(2))
+            opened += 1
+        text = _blank(text, m)
+        m = PATH_OPEN.search(text)
+    for m in OPEN_CALL.finditer(text):
+        try:
+            args = _args(text, m.end() - 1)
+        except ValueError:
+            return targets, True
+        method = text[:m.start()].rstrip().endswith(".")
+        modes = [a.split("=", 1)[1].strip() for a in args if re.match(r"(?:mode|flags?)\s*=", a)]
+        if not modes and len(args) >= 2 and not re.match(r"[A-Za-z_]\w*\s*=", args[1]):
+            modes = [args[1]]
+        if not modes:
+            first_arg = _literal(args[0]) if args else None
+            if method and len(args) == 1 and first_arg is not None and re.fullmatch(r"[rwaxbt+]{1,3}", first_arg) \
+                    and WRITE_MODE.search(first_arg):
+                unknown = True          # `무엇.open('w')`: 무엇이 어느 파일인지 모른다
+            continue                    # 모드가 없으면 읽기다
+        mode = _literal(modes[0])
+        if mode is None:
+            unknown = True              # 모드가 변수다
+        elif WRITE_MODE.search(mode):
+            target = _literal(args[0])
+            opened += 1
+            if target is None:
+                unknown = True          # 경로가 변수 · 이어 붙인 글자다
+            else:
+                targets.append(target)
+    if CODE_OPAQUE.search(text) or (FILE_OBJECT_WRITE.search(text) and not opened):
+        unknown = True
+    return targets, unknown
 
 
 def respond(decision, reason):
@@ -187,8 +299,16 @@ def check(cmd, cwd):
         code += [rest[k + 1] for k, a in enumerate(rest[:-1]) if a in ("-c", "-e", "-p", "-E", "--eval", "--print", "-pe", "-ne")]
         for text in code:
             m = CODE_PATH.search(text)
-            if m and CODE_WRITE.search(text):
-                return m.group(0), "%s 코드" % name
+            if not (m and CODE_WRITE.search(text)):
+                continue
+            if CODE_LITERAL.fullmatch(name):
+                targets, unknown = code_writes(text)
+                written = first(targets, cwd)
+                if written:
+                    return written, "%s 코드" % name
+                if not unknown:
+                    continue            # 쓰는 곳이 전부 글자로 적혀 있고 보호 장치가 아니다(읽어서 다른 곳에 쓴다)
+            return m.group(0), "%s 코드" % name
     return None
 
 
@@ -221,6 +341,8 @@ def main():
             respond("ask", "명령을 읽지 못했다(따옴표 · 괄호가 안 맞는다). 보호 장치 경로가 들어 있어 사람이 승인한다.")
         sys.exit(0)
     if got:
+        if declog:
+            declog.record("protected-write-gate", got[1], command)
         respond("deny", got[2])
     sys.exit(0)
 

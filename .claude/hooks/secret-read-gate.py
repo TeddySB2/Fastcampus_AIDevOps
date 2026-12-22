@@ -27,10 +27,19 @@
 #   - `kubectl describe secret`(값은 보이지 않고 키 이름과 크기가 보인다) — 막지 않는다.
 #   단단한 층은 비밀을 Claude 의 환경에 두지 않는 것(scripts/mcp/grafana.sh)과 조회 역할(claude-read)이다.
 # 읽지 못한 명령(따옴표가 안 맞는 등)은 글자로 다시 찾는다. Hook 이 죽으면 승인을 묻는다(허용으로 떨어지지 않는다).
+# 거부는 한 줄씩 남긴다(declog.py → .claude/logs/guardrail-decisions.jsonl, 5-2 ②). 기록이 실패해도 판정은 그대로다.
 import json
+import os
 import re
 import shlex
 import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import declog  # noqa: E402
+except Exception:      # 기록을 못 해도 판정은 한다
+    declog = None
 
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
 WRAPPERS = {"command", "exec", "nohup", "time", "timeout", "sudo", "builtin", "noglob", "nice", "caffeinate"}
@@ -376,6 +385,8 @@ def main():
         sys.exit(0)
     got = judge(cmd)
     if got:
+        if declog:
+            declog.record("secret-read-gate", got[0], cmd)
         respond("deny", got[2])
     sys.exit(0)
 

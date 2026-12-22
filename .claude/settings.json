@@ -32,6 +32,7 @@
       "Bash(git switch -c:*)",
       "Bash(git add:*)",
       "Bash(git commit:*)",
+      "Bash(git push:*)",
       "Bash(./tests/smoke.sh:*)",
       "Bash(go test:*)",
       "Bash(go build:*)",
@@ -48,7 +49,6 @@
       "mcp__atlassian__searchJiraIssuesUsingJql"
     ],
     "ask": [
-      "Bash(git push:*)",
       "Bash(gh pr create:*)",
       "Bash(gh issue create:*)",
       "mcp__slack__slack_send_message",

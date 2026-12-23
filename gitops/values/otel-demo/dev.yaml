@@ -22,16 +22,12 @@ components:
     resources:
       limits:
         memory: 48Mi
-  checkout:
-    resources:
-      requests:
-        cpu: 2m
-      limits:
-        cpu: 2m
+
 # ---------------------------------------------------------------------------
 # 관측 스택 연결 (specs/observability.md 3장 · 8장). Demo 내장 백엔드를 끄고 Collector 의 exporter 만 바꾼다.
 # 처리기(transform/redact_sensitive_data · redaction · transform/sanitize_*)와 span_metrics 커넥터는 차트 기본값 그대로다.
 # 키는 차트 0.42.1 의 values.yaml 에서 확인했다 (helm show values open-telemetry/opentelemetry-demo --version 0.42.1).
+
 jaeger:
   enabled: false
 prometheus:
@@ -40,6 +36,7 @@ grafana:
   enabled: false
 opensearch:
   enabled: false
+
 opentelemetry-collector:
   config:
     exporters:

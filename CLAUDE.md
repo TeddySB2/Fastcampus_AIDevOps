@@ -57,6 +57,7 @@
 | Slack 사용 (Slack MCP) | `.claude/rules/slack.md` | 늘 |
 | Jira 사용 (Atlassian MCP) | `.claude/rules/jira.md` | 늘 |
 | 가드레일 (Hook 이 막았을 때 · 보호 장치 파일 · "통과" 의 증거) | `.claude/rules/guardrails.md` | 늘 |
+| AI 운영 팀 (리드 · 조사 팀원 · 복구 작업자 · 루틴 · 팀에 거는 Hook) | `.claude/rules/ai-ops-team.md` | 늘 |
 | 보호 장치 파일을 고칠 때 | `.claude/rules/protected-files.md` | `.claude/` · `.mcp.json` · `scripts/headless/` 등 보호 장치 파일을 읽거나 고칠 때 (`paths`) |
 
 - 규칙마다 어느 층(Rules · Skills · Hooks · CI)이 지키는지는 `docs/security/guardrails.md` 에 있다. Rules 만 있는 규칙은 "말로만" 이다.

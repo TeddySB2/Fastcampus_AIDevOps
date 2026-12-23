@@ -11,6 +11,8 @@
 #      보통의 작업 브랜치 push 가 아닌 것(강제 · 지우기 · 태그 · 다른 원격 · main) → ask (5-2 ④)
 #   8. .claude/hooks/declog.py · scripts/guardrail-report.sh   Hook 다섯의 거부가 한 줄씩 남는다(임시 기록 파일). 비밀 형태는
 #      가려지고, 기록이 실패해도 거부는 그대로다 (5-2 ②)
+#   9. .claude/hooks/task-evidence-gate.py · teammate-rebuttal-gate.py   팀에 거는 Hook(Part 8 1-1): 조사 태스크의 완료에 근거가
+#      없으면 막는다(exit 2) · 조사 팀원이 반증 없이 쉬려 하면 계속 일하게 한다(exit 2, 세 번까지). 가짜 입력 · 임시 대화 기록
 #   4 ~ 8 은 git 이 필요하다. GitHub 에는 연결하지 않는다(gh · git push 를 실행하지 않고 명령의 글자만 Hook 에 넣는다).
 # 가짜 토큰 · 카드번호는 조각을 이어 붙여 만든다(이 파일에 그 형태의 글자를 그대로 두지 않는다).
 set -euo pipefail
@@ -838,6 +840,165 @@ with tempfile.TemporaryDirectory() as tmp:
            "guardrail-report: 읽지 못한 줄은 세지 않고 따로 적는다", p.stdout + p.stderr)
     p = subprocess.run(["bash", REPORT, "--oops"], capture_output=True, text=True)
     result(p.returncode == 64, "guardrail-report: 모르는 인자는 멈춘다")
+
+# ══ 9. 팀에 거는 Hook — task-evidence-gate.py · teammate-rebuttal-gate.py (docs/requirements/final-mission.md 1-1) ════
+# 판정: 2(막는다 — 사유가 그 팀원에게 돌아간다) · 0(말하지 않는다) · 1(판정 못 함 — 막지 않는 오류).
+# 가짜 TaskCompleted · TeammateIdle 입력과 임시 대화 기록 · 임시 상태 폴더만 쓴다. 에이전트 팀을 띄우지 않는다.
+TASK = ".claude/hooks/task-evidence-gate.py"
+IDLE = ".claude/hooks/teammate-rebuttal-gate.py"
+
+Q_P95 = ("`histogram_quantile(0.95, sum by (le) (rate(traces_span_metrics_duration_milliseconds_bucket"
+         "{service_name=\"checkout\"}[5m])))`")
+OBS_EVID = "쿼리 " + Q_P95 + " · 시간 범위 14:00 ~ 15:00 KST · 데이터소스 Prometheus · 결과 820ms"
+SUPPORT_ONLY = ("### 배포 조사 — 가설: 직전 배포가 원인인가\n판정: 지지 (확신: 중간)\n\n#### 지지 근거\n"
+                "- checkout 의 값이 바뀌었다 — 근거: `gitops/values/otel-demo/dev.yaml:42`\n")
+REBUT_OK = ("\n#### 반증을 찾아본 결과\n- 증상이 롤아웃보다 먼저 시작됐는지 봤다 → 롤아웃이 3분 앞이다 — 근거: "
+            "`kubectl -n otel-demo-dev rollout history deploy/checkout` → REVISION 7\n")
+REBUT_NONE = "\n#### 반증을 찾아본 결과\n- 없음\n\n#### 모르는 것과 확인 방법\n- 없음\n"
+REBUT_BARE = "\n#### 반증을 찾아본 결과\n- 다른 변경이 있었는지 찾아봤지만 눈에 띄는 것은 나오지 않았다고 본다\n"
+
+def team_env(tmp):
+    return dict(os.environ, AI_OPS_TEAM_STATE=os.path.join(tmp, "state"),
+                GUARDRAIL_DECISION_LOG=os.path.join(tmp, "team-decisions.jsonl"))
+
+def team_hook(path, stdin, env):
+    p = subprocess.run([sys.executable, path], input=stdin if isinstance(stdin, str) else json.dumps(stdin),
+                       capture_output=True, text=True, env=env)
+    return p.returncode, p.stderr
+
+def done(subject, description, teammate="obs-investigator", team="session-test"):
+    d = {"hook_event_name": "TaskCompleted", "task_id": "1", "task_subject": subject, "task_description": description,
+         "team_name": team, "permission_mode": "default", "cwd": ROOT}
+    if teammate:
+        d["teammate_name"] = teammate
+    return d
+
+def transcript(tmp, name, turns):
+    """turns: 글(어시스턴트의 text) 또는 (도구 이름, 입력) — 대화 기록 한 줄씩."""
+    path = os.path.join(tmp, name + ".jsonl")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"type": "user", "message": {"role": "user", "content": SUPPORT_ONLY + REBUT_OK}}) + "\n")
+        f.write("이 줄은 JSON 이 아니다\n")
+        for t in turns:
+            item = ({"type": "text", "text": t} if isinstance(t, str) else {"type": "tool_use", "name": t[0], "input": t[1]})
+            f.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [item]}}, ensure_ascii=False) + "\n")
+    return path
+
+def idle(teammate, path="", team="session-test"):
+    return {"hook_event_name": "TeammateIdle", "teammate_name": teammate, "team_name": team, "transcript_path": path,
+            "permission_mode": "default", "cwd": ROOT}
+
+print("\n== 팀 Hook: 조사 태스크의 완료 (task-evidence-gate.py)")
+with tempfile.TemporaryDirectory() as tmp:
+    env = team_env(tmp)
+    task_cases = [
+        # 막을 것: 조사 태스크인데 근거가 없다
+        ("설명이 비었다", done("[조사] 직전 배포가 원인인가", ""), 2),
+        ("결론만 있다", done("[조사] 어디가 느려졌나", "checkout 이 원인이다. 확실하다. 배포를 되돌리면 된다."), 2),
+        ("쿼리만 있고 시간 범위 · 데이터소스가 없다", done("[조사] 어디가 느려졌나", "p95 가 올랐다 " + Q_P95), 2),
+        ("시간 범위 · 데이터소스는 있는데 쿼리가 없다", done("[조사] 어디가 느려졌나",
+            "p95 가 14:02 KST 부터 올랐다 (Prometheus). 820ms 다."), 2),
+        ("쿼리 · 데이터소스는 있는데 시각이 없다", done("[조사] 어디가 느려졌나", Q_P95 + " Prometheus 에서 820ms"), 2),
+        ("백틱 안이 명령이 아니다", done("[조사] 직전 배포가 원인인가", "`checkout` 의 `limits` 가 바뀐 것 같다"), 2),
+        ("시각(14:02)을 경로:줄로 세지 않는다", done("[조사] Drift 가 원인인가", "14:02 KST 에 누가 바꿨다. dev.yaml 을 봤다."), 2),
+        ("제목에 표시가 없어도 조사 팀원의 태스크면 본다", done("반박에 답하기", "그 반박은 틀렸다고 본다.", "deploy-investigator"), 2),
+        ("팀원 이름에 번호가 붙어도 조사 팀원이다", done("정리", "끝났다", "infra-investigator-2"), 2),
+        # 막으면 안 되는 것
+        ("관측: 쿼리 + 시간 범위 KST + 데이터소스", done("[조사] 어디가 느려졌나", SUPPORT_ONLY + "- " + OBS_EVID), 0),
+        ("파일: 경로:줄", done("[조사] 직전 배포가 원인인가", SUPPORT_ONLY, "deploy-investigator"), 0),
+        ("명령: 백틱 안의 kubectl", done("[조사] 직전 배포가 원인인가",
+            "배포가 있었다 — 근거: `kubectl -n otel-demo-dev rollout history deploy/checkout` → REVISION 7", "deploy-investigator"), 0),
+        ("명령: 코드 블록 안의 git log", done("[조사] 직전 배포가 원인인가",
+            "merge 가 있었다\n```\ngit log --merges --first-parent origin/part3 -3\n```\n", "deploy-investigator"), 0),
+        ("조사하지 못한 것도 근거다: 권한 오류와 판정 모름", done("[조사] Drift 가 원인인가",
+            "판정: 모름\n`AWS_PROFILE=claude-plan terraform plan -lock=false -var-file=dev.tfvars` → AccessDenied", "infra-investigator"), 0),
+        ("조사 태스크가 아니다: 복구 작업자의 태스크", done("복구 PR 만들기", "", "recovery-worker"), 0),
+        ("조사 태스크가 아니다: 팀이 아닌 보통 세션의 태스크", done("테스트 고치기", "", None, ""), 0),
+        ("조사 태스크가 아니다: 제목 중간의 [조사]", done("문서의 [조사] 표기 고치기", "", "lead"), 0),
+        # 판정 못 함 — 막지 않는다
+        ("입력이 JSON 이 아니다", "not json", 1),
+        ("입력이 배열이다", "[]", 1),
+        ("빈 입력", "", 1),
+    ]
+    for name, stdin, want in task_cases:
+        code, err = team_hook(TASK, stdin, env)
+        result(code == want and (want != 2 or ("근거" in err and "TaskUpdate" in err)) and (want != 0 or not err),
+               "%-4s %s" % ({2: "막음", 0: "지남", 1: "모름"}[want], name), "exit %d (기대 %d) · %s" % (code, want, err[:200]))
+    rows = [json.loads(l) for l in open(env["GUARDRAIL_DECISION_LOG"], encoding="utf-8")]
+    result(len(rows) == 9 and {r["hook"] for r in rows} == {"task-evidence-gate"} and {r["decision"] for r in rows} == {"block"}
+           and {r["rule"] for r in rows} == {"empty", "no-evidence"},
+           "막은 것만 판정 기록에 한 줄씩 남는다 (지난 것 · 조사 태스크가 아닌 것은 남지 않는다)", "줄 %d" % len(rows))
+    p = subprocess.run(["bash", REPORT, "--file", env["GUARDRAIL_DECISION_LOG"]], capture_output=True, text=True)
+    result(p.returncode == 0 and "    9  task-evidence-gate" in p.stdout, "guardrail-report 가 팀 Hook 의 기록을 센다", p.stdout + p.stderr)
+
+print("\n== 팀 Hook: 조사 팀원이 쉬려고 할 때 (teammate-rebuttal-gate.py)")
+with tempfile.TemporaryDirectory() as tmp:
+    env = team_env(tmp)
+    idle_cases = [
+        # (이름, 팀원, 대화 기록의 어시스턴트 차례들, 기대, 사유에 있어야 할 글)
+        ("지지 근거만 있고 반증 절이 없다", "deploy-investigator-a", [SUPPORT_ONLY], 2, "절이 없다"),
+        ("반증 절이 `없음` 뿐이다", "deploy-investigator-b", [SUPPORT_ONLY + REBUT_NONE], 2, "비어 있다"),
+        ("반증 절에 근거가 없다", "deploy-investigator-c", [SUPPORT_ONLY + REBUT_BARE], 2, "근거가 없다"),
+        ("채울 곳(<…>)을 그대로 둔 반증 절", "obs-investigator-d",
+            [SUPPORT_ONLY + "\n#### 반증을 찾아본 결과\n- <무엇을 찾아봤나 → 무엇이 나왔나> — 근거: `<명령>`\n"], 2, "비어 있다"),
+        ("반증이 사용자 쪽 글에만 있다(팀원이 쓴 것이 아니다)", "infra-investigator-e", [SUPPORT_ONLY], 2, "절이 없다"),
+        ("반증을 찾아본 결과가 근거와 함께 있다", "deploy-investigator-f", [SUPPORT_ONLY + REBUT_OK], 0, ""),
+        ("찾아봤지만 없었다 + 그 조회", "obs-investigator-g", [SUPPORT_ONLY + "\n#### 반증을 찾아본 결과\n"
+            "- 같은 시각에 다른 서비스도 느려졌는지 봤다 → 찾아봤지만 없었다 — 근거: " + OBS_EVID + "\n"], 0, ""),
+        ("결과가 TaskUpdate 의 설명에 있다", "obs-investigator-h",
+            ["조사를 마쳤다", ("TaskUpdate", {"taskId": "1", "description": SUPPORT_ONLY + REBUT_OK})], 0, ""),
+        ("결과가 리드에게 보낸 메시지에 있다", "obs-investigator-i",
+            [("SendMessage", {"to": "lead", "message": SUPPORT_ONLY + REBUT_OK})], 0, ""),
+        ("먼저 지지만 냈다가 뒤에 반증을 더했다", "obs-investigator-j", [SUPPORT_ONLY, "반박을 받았다", SUPPORT_ONLY + REBUT_OK], 0, ""),
+        ("아직 결과가 없다(답을 기다리며 쉰다)", "infra-investigator-k", ["관측 조사에게 시작 시각을 물었다. 답을 기다린다."], 0, ""),
+        ("다른 도구에 넣은 글은 결과로 보지 않는다", "infra-investigator-l", [("Bash", {"command": "echo '지지 근거'"})], 0, ""),
+        ("조사 팀원이 아니다", "recovery-worker", [SUPPORT_ONLY], 0, ""),
+        ("조사 팀원이 아니다: 리드", "team-lead", [SUPPORT_ONLY], 0, ""),
+    ]
+    for n, (name, teammate, turns, want, must) in enumerate(idle_cases):
+        code, err = team_hook(IDLE, idle(teammate, transcript(tmp, "t%d" % n, turns)), env)
+        result(code == want and must in err and (want != 0 or not err),
+               "%-4s %s" % ({2: "계속", 0: "쉼"}[want], name), "exit %d (기대 %d) · %s" % (code, want, err[:200]))
+
+    code, err = team_hook(IDLE, idle("obs-investigator-m", os.path.join(tmp, "없는-파일.jsonl")), env)
+    result(code == 0 and not err, "쉼   대화 기록이 없고 본 태스크도 없으면 말하지 않는다", "exit %d · %s" % (code, err[:200]))
+    for bad in ("not json", "[]", ""):
+        code, err = team_hook(IDLE, bad, env)
+        result(code == 1, "모름 입력을 읽지 못하면 막지 않는다 (%r)" % bad, "exit %d" % code)
+
+    # 대화 기록을 읽지 못해도 완료 Hook 이 본 요약으로 판정한다
+    code, _ = team_hook(TASK, done("[조사] 직전 배포가 원인인가", SUPPORT_ONLY, "deploy-investigator-n"), env)
+    code2, err = team_hook(IDLE, idle("deploy-investigator-n"), env)
+    result(code == 0 and code2 == 2 and "절이 없다" in err, "계속 완료 Hook 이 본 설명에 지지 근거만 있었다 (대화 기록 없음)",
+           "완료 %d · 쉼 %d · %s" % (code, code2, err[:200]))
+    code, _ = team_hook(TASK, done("[조사] 직전 배포가 원인인가", SUPPORT_ONLY + REBUT_OK, "deploy-investigator-n"), env)
+    code2, err = team_hook(IDLE, idle("deploy-investigator-n"), env)
+    result(code == 0 and code2 == 0, "쉼   설명에 반증을 더해 다시 완료하면 쉰다", "완료 %d · 쉼 %d · %s" % (code, code2, err[:200]))
+
+    # 세 번까지만 되돌려 보낸다. 팀 · 팀원마다 따로 센다
+    path = transcript(tmp, "loop", [SUPPORT_ONLY])
+    codes = [team_hook(IDLE, idle("obs-investigator-loop", path, "session-x"), env)[0] for _ in range(5)]
+    result(codes == [2, 2, 2, 0, 0], "같은 팀원은 세 번까지만 되돌려 보낸다", str(codes))
+    code, err = team_hook(IDLE, idle("obs-investigator-loop", path, "session-y"), env)
+    result(code == 2 and "(1/3)" in err, "다른 팀의 같은 이름은 따로 센다", "exit %d · %s" % (code, err[:80]))
+    rows = [json.loads(l) for l in open(env["GUARDRAIL_DECISION_LOG"], encoding="utf-8")]
+    result(sum(r["rule"] == "gave-up" for r in rows) == 1 and all(r["decision"] == "block" for r in rows)
+           and {r["hook"] for r in rows} == {"teammate-rebuttal-gate"},
+           "되돌려 보낸 것과 보내 준 것(gave-up 한 번)이 판정 기록에 남는다", "줄 %d" % len(rows))
+
+    # 횟수를 적지 못하면 끝없이 되돌려 보내지 않는다(막지 않는 오류)
+    blocked = os.path.join(tmp, "state-is-a-file")
+    open(blocked, "w").write("x")
+    code, err = team_hook(IDLE, idle("obs-investigator-z", path), dict(env, AI_OPS_TEAM_STATE=blocked))
+    result(code == 1 and "확인되지 않았다" in err, "모름 상태 폴더에 쓰지 못하면 막지 않고 알린다", "exit %d · %s" % (code, err[:200]))
+    # 완료 Hook 은 상태를 적지 못해도 판정이 그대로다
+    code, _ = team_hook(TASK, done("[조사] x", "결론만"), dict(env, AI_OPS_TEAM_STATE=blocked))
+    code2, _ = team_hook(TASK, done("[조사] x", SUPPORT_ONLY), dict(env, AI_OPS_TEAM_STATE=blocked))
+    result(code == 2 and code2 == 0, "상태를 적지 못해도 완료 Hook 의 판정은 그대로다", "%d · %d" % (code, code2))
+
+result(not any(os.path.exists(os.path.join(".claude/hooks", d)) for d in ("__pycache__",)), "팀 Hook 이 .claude/hooks 에 캐시 파일을 남기지 않는다")
+result(not os.path.exists(".claude/logs/team-state") or ".claude/logs/" in open(".gitignore").read().split(),
+       "팀 상태 폴더(.claude/logs/team-state)는 Git 에 올라가지 않는 자리다")
 
 # 1 ~ 7 의 거부는 전부 이 파일의 임시 기록으로 갔다(진짜 기록 파일에 섞이지 않는다)
 rows = [json.loads(l) for l in open(DECISIONS, encoding="utf-8")] if os.path.isfile(DECISIONS) else []

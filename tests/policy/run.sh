@@ -361,6 +361,28 @@ broad = [f"{t}({s})" if s else t for t, s in RULES["allow"]
          if t in ("Bash", "Edit", "Write", "Read") and s in (None, "*", "**", ":*")]
 struct("allow 에 도구를 통째로 여는 규칙이 없다", not broad, str(broad))
 
+# Part 8 1-1: 팀에 거는 Hook 둘이 걸려 있고, 조사 팀원에게는 쓰는 도구가 없다 (docs/requirements/final-mission.md)
+def event_hooks(event):
+    return [h.get("command", "") for m in cfg.get("hooks", {}).get(event, []) for h in m.get("hooks", [])]
+for event, hook_file, label in (("TaskCompleted", "task-evidence-gate.py", "조사 태스크의 완료에 근거를 요구하는"),
+                                ("TeammateIdle", "teammate-rebuttal-gate.py", "반증 없이 쉬려는 조사 팀원을 되돌려 보내는")):
+    struct(f"{label} Hook 이 {event} 에 걸려 있다", any(c.endswith("/.claude/hooks/" + hook_file) for c in event_hooks(event)))
+    struct(f".claude/hooks/{hook_file} 에 실행 권한이 있다", os.access(".claude/hooks/" + hook_file, os.X_OK))
+def agent_front(name):
+    head = open(f".claude/agents/{name}.md", encoding="utf-8").read().split("---")[1]
+    return dict(l.split(":", 1) for l in head.strip().splitlines() if ":" in l)
+for name in ("deploy-investigator", "obs-investigator", "infra-investigator"):
+    tools = [t.strip() for t in agent_front(name).get("tools", "").split(",")]
+    struct(f"조사 팀원 {name} 의 도구에 Write · Edit 가 없다 (읽기만 한다)",
+           tools != [""] and not {"Write", "Edit", "MultiEdit", "NotebookEdit"} & set(tools), str(tools))
+    struct(f"조사 팀원 {name} 의 MCP 도구는 Grafana 조회뿐이다 (Slack · Jira 없음)",
+           all(t.startswith("mcp__grafana__") for t in tools if t.startswith("mcp__")), str(tools))
+struct("복구 작업자는 워크트리에서 돈다 (isolation: worktree)", agent_front("recovery-worker").get("isolation", "").strip() == "worktree")
+struct("복구 작업자의 도구에 MCP 가 없다 (Slack · Jira · Grafana 없음)",
+       not any(t.strip().startswith("mcp__") for t in agent_front("recovery-worker").get("tools", "").split(",")))
+struct("에이전트 팀을 프로젝트 설정에서 켜 두지 않았다 (계속 켤지는 미정 — 띄울 때 환경 변수로 켠다)",
+       "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS" not in cfg.get("env", {}))
+
 owners = [l.split()[0] for l in open(".github/CODEOWNERS") if l.strip() and not l.startswith("#")]
 for p in ("/.claude/", "/.github/", "/.mcp.json", "/scripts/", "/tests/", "/CLAUDE.md", "/specs/"):
     struct(f"CODEOWNERS 에 {p}", p in owners)

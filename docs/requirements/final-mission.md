@@ -24,7 +24,7 @@
 | --- | --- | --- | --- |
 | IC | 사람 | 결정 · merge · apply · 공지 승인 | — |
 | 리드 | 내 노트북, 대화형 세션 | 팀을 소집하고 태스크를 나누고 결과를 합쳐 IC 에게 보고 | 지금의 대화형 세션 그대로 (`AWS_PROFILE=claude-read`) |
-| 배포 조사 | 에이전트 팀원 | 직전 변경(merge 된 PR · Argo CD 이력 · values diff)이 원인인가 | 저장소 읽기, `argocd app get` · `history`, `kubectl get` · `describe` |
+| 배포 조사 | 에이전트 팀원 | 직전 변경(merge 된 PR · Argo CD 이력 · values diff)이 원인인가 | 저장소 읽기, `git log`, `kubectl rollout history` · `get` · `describe` |
 | 관측 조사 | 에이전트 팀원 | 메트릭 · 트레이스 · 로그로 어디가 · 언제부터 나빠졌나 | Grafana MCP(Viewer), `kubectl get` · `top` · `logs` |
 | 인프라 조사 | 에이전트 팀원 | 인프라 변경 · Drift 가 원인인가 | 저장소 읽기, `claude-plan` 역할의 `terraform plan`(apply 없음) |
 | 복구 작업자 | 서브에이전트, 작업마다 워크트리 분리 | IC 가 고른 복구의 PR 을 만든다(revert · values · Terraform) | 파일 쓰기 · `git push`(작업 브랜치) · `gh pr create`(승인). apply · merge 없음 |
@@ -49,7 +49,7 @@
 
 1. **계획된 변경**: checkout 의 리소스를 정리하는 values PR(FinOps 후속 작업처럼 보인다). 이 PR 에 너무 낮은 CPU limit 이 들어 있다.
 2. **장애**: merge 뒤 checkout 이 CPU 제한에 걸려 주문이 느려진다. 실패는 없어서 실패율 알람(`OrderFailureRateHigh`)은 울리지 않는다 — 지연(SLI-2)에는 알람이 없다(스펙 9장). 리허설(2026-12-22, CPU 2m): 주문 p95 약 50ms → 약 2초, 성공률 100%, 하위 서비스 p95 는 그대로이고 checkout 의 `publish orders` 만 오른다.
-3. **Drift**: 장애 중에 누군가 콘솔에서 클러스터 태그(`expires`)를 바꾼다. Terraform 코드에는 없는 변경이다.
+3. **Drift**: 장애 중에 누군가 증거를 더 오래 남기려고 콘솔에서 컨트롤 플레인 로그의 보존 기간을 늘린다(7일 → 14일). 코드(`infra/cluster/eks.tf` 의 `cloudwatch_log_group_retention_in_days`)에는 없는 변경이다. IC 가 코드에 반영할지(PR 한 줄, apply 없이 plan 차이가 사라진다) 되돌릴지(사람이 apply) 정한다.
 
 흐름
 
@@ -91,7 +91,9 @@
 ## 리허설에서 확인한 것 (2026-12-22)
 
 - 출제 ① (CPU 2m): 지연만 재현된다(위 "미션" 2). 1m 은 시험하지 않았다.
-- 출제 ② (태그 `expires`): `terraform plan` 에 `aws_eks_cluster.this` 의 태그 차이로 나온다. 코드의 값이 이미 지난 날짜라, "코드대로 되돌리면 맞는가" 를 IC 가 판단해야 한다. 같은 시각에 출제하지 않은 차이(OIDC provider 의 thumbprint)가 한 번 보였다가 사라졌다.
+- 출제 ② 는 처음에 클러스터 태그 `expires` 였다. `terraform plan` 에는 잡혔지만, 그 값은 커밋하지 않는 `dev.tfvars` 에 있어 코드에 반영하는 PR 을 만들 수 없다. 그래서 코드에 값이 있는 로그 보존 기간으로 바꿨다 — **바꾼 출제로는 아직 리허설하지 않았다.** 태그 리허설 때 출제하지 않은 차이(OIDC provider 의 thumbprint)가 한 번 보였다가 사라졌다.
+- `claude-plan` 역할로 돌린 plan 에는 역할이 달라 생기는 가짜 차이가 세 건 섞인다(`docs/security/agent-iam.md` 3장). 인프라 조사 팀원은 이것과 진짜 Drift 를 가려야 한다.
+- `claude-read` 역할로는 Argo CD Application 을 읽지 못한다. 배포 조사 팀원은 Git 이력과 `kubectl rollout history` 를 쓴다.
 - PR 리뷰 루틴: revert PR 이 열리자 클라우드에서 스스로 시작해 코멘트 하나를 남겼다. 승인 창 없이 끝까지 돌았다 — 클라우드 실행에서 막는 것은 프롬프트와 실행 위치(자격 증명 없음)뿐이다. 클러스터를 보지 못해 "장애인지 · 원인인지 모른다" 고 남겼다. 환경에 `helm` 이 없어 렌더링 검증을 하지 못했다.
 - 루틴을 만들 때 일정 트리거가 같이 들어갈 수 있다. GitHub 이벤트만 남긴다.
 

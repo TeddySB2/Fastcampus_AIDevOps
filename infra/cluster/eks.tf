@@ -12,9 +12,9 @@ module "eks" {
   # terraform apply 를 실행한 사람(관리자)에게 클러스터 관리자 권한을 준다
   enable_cluster_creator_admin_permissions = true
 
-  # 컨트롤 플레인 로그: 학습 환경이고 7일 안에 destroy 하므로 보존은 7일
+  # 컨트롤 플레인 로그: 보존은 14일. 로그 보존 기간 연장, Teddy32 가 수정한 값을 코드에 반영(2026-12-23)
   enabled_log_types                      = ["api", "audit", "authenticator"]
-  cloudwatch_log_group_retention_in_days = 7
+  cloudwatch_log_group_retention_in_days = 14
 
   # secrets 암호화 KMS 키: destroy 후 삭제 대기 기간을 최소(7일)로 (스펙 5장 "state 버킷만 남는다")
   kms_key_deletion_window_in_days = 7
